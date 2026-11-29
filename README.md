@@ -12,6 +12,8 @@
 
 ## 安裝
 
+介紹網頁：https://steve19860004.github.io/aircon-pro/
+
 到 [Releases](../../releases) 下載最新的 `aircon-pro.apk` 安裝。
 每次 push 到 `main`，GitHub Actions 會自動打包新版。
 
