@@ -12,7 +12,9 @@
 
 ## 安裝
 
-介紹網頁：https://steve19860004.github.io/aircon-pro/
+介紹與教學：https://steve19860004.github.io/timeline-macrodroid-guide/aircon.html
+
+客戶冷氣問題填寫單：https://steve19860004.github.io/timeline-macrodroid-guide/acform.html
 
 到 [Releases](../../releases) 下載最新的 `aircon-pro.apk` 安裝。
 每次 push 到 `main`，GitHub Actions 會自動打包新版。
