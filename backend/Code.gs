@@ -35,6 +35,7 @@ function doPost(e) {
   let body = {};
   try { body = JSON.parse(e.postData.contents || '{}'); } catch (err) { return json({ ok: false, error: '資料格式錯誤' }); }
   try {
+    if (body.action === 'book') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(book(body.id, body.date, body.time)); }
     if (body.action === 'status') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(setStatus(body.id, body.status)); }
     return json(submit(body));
   } catch (err) { return json({ ok: false, error: String(err && err.message || err) }); }
@@ -103,8 +104,9 @@ function submit(b) {
     for (let i = rows.length - 1; i > 0 && i > rows.length - 30; i--) {
       if (String(rows[i][4]) === String(d.phone) && now - new Date(rows[i][1]) < 10 * 60e3) return { ok: true, id: rows[i][0], dup: true };
     }
+    const isWash = d.mode === 'wash' || ((d.svc || []).length && (d.svc || []).every(k => k === 'wash'));
     let slot = null;
-    if (b.slot && b.slot.date && b.slot.time) {
+    if (isWash && b.slot && b.slot.date && b.slot.time) {
       if (!freeSlots().some(s => s.date === b.slot.date && s.time === b.slot.time)) return { ok: false, error: '這個時段剛剛被訂走了，請換一個時段', taken: true };
       slot = { date: clean(b.slot.date, 10), time: clean(b.slot.time, 5) };
     }
@@ -118,8 +120,8 @@ function submit(b) {
       const f = fo.createFile(blob); photoIds.push(f.getId()); blobs.push(blob);
     });
     const svcText = (d.svc || []).map(k => SVCN[k] || k).join('、');
-    const washOnly = (d.svc || []).length && (d.svc || []).every(k => k === 'wash');
-    const status = slot ? (washOnly ? '已預約' : '待確認') : '新需求';
+    const washOnly = isWash;
+    const status = isWash ? (slot ? '已預約' : '待約時間') : '待報價';
     const summary = textSummary(d, slot, photoIds.length);
     // 日曆
     let evId = '';
@@ -132,12 +134,12 @@ function submit(b) {
       ev.addPopupReminder(60);
       evId = ev.getId();
     }
-    sh.appendRow([id, now, status, clean(d.name, 30), "'" + clean(d.phone, 20), clean(d.addr, 120), svcText, slot ? slot.date + ' ' + slot.time : '', photoIds.length, JSON.stringify(d).slice(0, 45000), photoIds.join(','), evId]);
+    sh.appendRow([id, now, status, clean(d.name, 30), "'" + clean(d.phone, 20), clean(d.addr, 120), svcText, slot ? "'" + slot.date + ' ' + slot.time : '', photoIds.length, JSON.stringify(d).slice(0, 45000), photoIds.join(','), evId]);
     // Gmail 通知
     const me = Session.getEffectiveUser().getEmail();
-    const subj = '【' + SHOP_NAME + '】新' + (slot ? '預約' : '需求') + '：' + clean(d.name, 20) + '｜' + svcText + (slot ? '｜' + slot.date.slice(5).replace('-', '/') + ' ' + slot.time : '');
+    const subj = (isWash ? (slot ? '【清洗預約】' : '【清洗・待約時間】') : '【待報價】') + clean(d.name, 20) + '｜' + svcText + (slot ? '｜' + slot.date.slice(5).replace('-', '/') + ' ' + slot.time : '');
     const html = '<div style="font:15px/1.7 sans-serif">' + summary.split('\n').map(esc).join('<br>') +
-      (slot ? '<p><b>狀態：' + status + '</b>' + (washOnly ? '（清洗預約已直接排進日曆）' : '（請看完狀況後跟客戶確認，再到 App 按「確認預約」）') + '</p>' : '') +
+      '<p><b>狀態：' + status + '</b>' + (status === '已預約' ? '（已直接排進 Google 日曆）' : status === '待報價' ? '（看完照片後，在 App 回覆報價；談好時間按「排進日曆」）' : '（請打電話跟客戶約時間，再到 App 按「排進日曆」）') + '</p>' +
       '<p><a href="tel:' + esc(d.phone) + '">撥打 ' + esc(d.phone) + '</a></p>' +
       (photoIds.length ? '<p>照片在附件，也存在雲端硬碟「' + SHOP_NAME + ' 客戶照片」。</p>' : '') +
       '<p style="color:#888">打開「冷氣師傅助手」App → 需求單 → 同步網站新案子，就能看分析、報價和回覆。</p></div>';
@@ -152,7 +154,8 @@ function textSummary(d, slot, nph) {
   L.push('稱呼：' + clean(d.name, 30) + '　電話：' + clean(d.phone, 20));
   if (d.addr) L.push('地址：' + clean(d.addr, 120));
   L.push('需求：' + (d.svc || []).map(k => SVCN[k] || k).join('、'));
-  L.push('機型：' + [d.kind, d.brand, d.units && (String(d.units).indexOf('台') >= 0 ? d.units : d.units + ' 台'), d.age && '用了 ' + d.age, d.wash && '上次清洗 ' + d.wash].filter(Boolean).join('／'));
+  if (d.wc) { if (d.wc.split) L.push('分離式 ' + d.wc.split + ' 台：' + (d.wc.method || '請師傅建議') + (d.wc.access ? '（室外機：' + String(d.wc.access).split('（')[0] + '）' : '')); if (d.wc.window) L.push('窗型 ' + d.wc.window + ' 台'); if (d.est) L.push('預估費用：' + clean(d.est, 30)); }
+  else L.push('機型：' + [d.kind, d.brand, d.units && (String(d.units).indexOf('台') >= 0 ? d.units : d.units + ' 台'), d.age && '用了 ' + d.age, d.wash && '上次清洗 ' + d.wash].filter(Boolean).join('／'));
   const det = Object.keys(d.d || {}).map(k => { const v = d.d[k]; return Array.isArray(v) ? v.join('、') : v; }).filter(Boolean);
   if (det.length) L.push('狀況：' + det.join('；'));
   if (d.code) L.push('代碼：' + clean(d.code, 60));
@@ -180,7 +183,7 @@ function photoB64(id) {
   const b = f.getBlob(); return 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes());
 }
 function setStatus(id, status) {
-  const ok = ['已預約', '待確認', '已確認', '已取消', '已完成', '新需求'];
+  const ok = ['已預約', '待確認', '待報價', '待約時間', '已確認', '已取消', '已完成', '新需求'];
   if (ok.indexOf(status) < 0) return { ok: false, error: '狀態不對' };
   const sh = sheet(), rows = sh.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
@@ -197,6 +200,27 @@ function setStatus(id, status) {
     return { ok: true };
   }
   return { ok: false, error: '找不到這筆' };
+}
+
+function book(id, date, time) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || !/^\d{2}:\d{2}$/.test(String(time))) return { ok: false, error: '日期或時間格式不對' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = sheet(), rows = sh.getDataRange().getValues();
+    for (let i = 1; i < rows.length; i++) {
+      if (String(rows[i][0]) !== String(id)) continue;
+      const cal = CalendarApp.getDefaultCalendar();
+      if (rows[i][11]) { const old = cal.getEventById(rows[i][11]); if (old) old.deleteEvent(); }
+      let d = {}; try { d = JSON.parse(rows[i][9]); } catch (e) {}
+      const [a, z] = slotRange(date, time);
+      const title = '【已確認】' + clean(d.name, 20) + ' ' + (d.svc || []).map(k => SVCN[k] || k).join('、');
+      const ev = cal.createEvent(title, a, z, { description: textSummary(d, { date, time }, rows[i][8]) + '\n\n照片：\n' + String(rows[i][10] || '').split(',').filter(Boolean).map(x => 'https://drive.google.com/file/d/' + x + '/view').join('\n'), location: clean(d.addr, 120) });
+      ev.setColor(CalendarApp.EventColor.GREEN); ev.addPopupReminder(60);
+      sh.getRange(i + 1, 3).setValue('已確認'); sh.getRange(i + 1, 8).setValue("'" + date + ' ' + time); sh.getRange(i + 1, 12).setValue(ev.getId());
+      return { ok: true };
+    }
+    return { ok: false, error: '找不到這筆' };
+  } finally { lock.releaseLock(); }
 }
 
 // 第一次設定時在編輯器按「執行」這個函式，授權日曆、雲端硬碟、試算表、Gmail
