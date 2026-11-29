@@ -714,11 +714,12 @@ async function api(action,params={},post){const u=DB.settings.apiUrl.trim();
   const r=post?await fetch(u,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({action,key:DB.settings.apiKey.trim()},params))})
     :await fetch(u+'?'+new URLSearchParams(Object.assign({action,key:DB.settings.apiKey.trim()},params)));
   if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+let SYNC_INFO='';
 async function syncRemote(silent){if(!apiOn())return 0;try{const j=await api('list',{since:0});if(!j.ok)throw new Error(j.error);let n=0;
   j.items.forEach(it=>{let q=DB.reqs.find(x=>x.rid===it.id);
     if(q){q.rstatus=it.status;if(it.slot)q.slot=Object.assign(q.slot||{},{date:it.slot.date,slot:it.slot.time,fromCustomer:true})}
     else{n++;const dt=new Date(it.at);DB.reqs.push({id:uid(),rid:it.id,remote:true,got:ymd(dt),o:Object.assign({svc:[],d:{}},it.data),status:'新需求',rstatus:it.status,photos:it.photos||[],slot:it.slot?{date:it.slot.date,slot:it.slot.time,fromCustomer:true}:null})}});
-  save();if(!silent)toast(n?`同步完成：${n} 筆新案子`:'沒有新案子');return n}catch(e){if(!silent)toast('同步失敗：'+e.message);return 0}}
+  save();SYNC_INFO=`上次同步 ${new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}，網站共 ${j.items.length} 筆`;if(!silent)toast(n?`同步完成：${n} 筆新案子`:'沒有新案子');return n}catch(e){SYNC_INFO='同步失敗：'+(e.message==='Failed to fetch'?'連不到後台，請檢查網路或後台網址':e.message);if(!silent)toast(SYNC_INFO);return 0}}
 const PHOTO_CACHE={};
 function openPhoto(src){const d=document.createElement('div');d.className='sheet open';d.style.zIndex=45;d.style.alignItems='center';d.innerHTML=`<img src="${src}" style="max-width:100%;max-height:92vh;border-radius:8px">`;d.onclick=()=>d.remove();document.body.appendChild(d)}
 function formLink(){const s=DB.settings,p=new URLSearchParams();if(s.company)p.set('n',s.company);if(s.master)p.set('m',s.master);if(s.phone)p.set('t',s.phone);if(s.line)p.set('l',s.line);if(apiOn())p.set('api',s.apiUrl.trim());p.set('wp',[P('wash'),P('washD'),P('washW')].join(','));const q=p.toString();return FORM_URL+(q?'?'+q:'')}
@@ -784,7 +785,7 @@ function nextSlot(o){const want=o.times||[];const map={0:'週日',6:'週六'};fo
 function vReq(){const link=formLink();
   $('#view').innerHTML=`<div class="card"><h2>我的冷氣問題填寫單</h2><div class="muted">把這個連結傳給客戶，客戶點一點就能把狀況說清楚${apiOn()?'、上傳照片、直接選你空著的時段，送出後會自動出現在下面的「收到的需求」':'，填完會用 LINE 傳回給你'}。${DB.settings.company||DB.settings.master?'':'<br><b>先到 ⚙︎ 設定填店名和電話</b>，表單上才會顯示你的名字。'}</div>
    <div class="btns"><button class="btn ok grow" id="fsend">用 LINE 傳給客戶</button><button class="btn g" id="fcopy">複製連結</button><button class="btn g" id="fopen">預覽</button></div></div>
-  ${apiOn()?'<div class="btns" style="margin:0 0 10px"><button class="btn grow" id="rqsync">⟳ 同步網站新案子</button></div>':''}
+  ${apiOn()?`<div class="btns" style="margin:0 0 4px"><button class="btn grow" id="rqsync">⟳ 同步網站新案子</button></div><div class="muted" id="syncinfo" style="margin:0 0 10px">${esc(SYNC_INFO||'同步中…')}</div>`:''}
   <div class="card"><h2>${apiOn()?'貼上用 LINE 傳來的填寫單':'分析客戶傳來的填寫單'}</h2><div class="muted">在 LINE 長按客戶傳來的填寫單 → 複製，貼到下面。</div>
    <textarea id="rqtext" placeholder="貼上客戶傳來的【冷氣問題填寫單】" style="margin-top:8px"></textarea>
    <div class="btns"><button class="btn g" id="rqpaste">從剪貼簿貼上</button><button class="btn grow" id="rqgo">分析並產生回覆</button></div></div>
@@ -799,7 +800,7 @@ function vReq(){const link=formLink();
     const q={id:uid(),got:ymd(),raw:t,o,status:'新需求'};DB.reqs.push(q);save();openReq(q)};
   document.querySelectorAll('[data-qid]').forEach(el=>el.onclick=()=>{const q=DB.reqs.find(x=>x.id===el.dataset.qid);if(q)openReq(q)});
   if($('#rqsync'))$('#rqsync').onclick=async()=>{$('#rqsync').disabled=true;$('#rqsync').textContent='同步中…';await syncRemote();vReq()};
-  if(apiOn()&&!vReq._auto){vReq._auto=1;syncRemote(true).then(n=>{if(n&&cur==='req'){toast(`有 ${n} 筆網站新案子`);vReq()}})}
+  if(apiOn()&&Date.now()-(vReq._t||0)>20000){vReq._t=Date.now();syncRemote(true).then(n=>{if(cur!=='req')return;if(n){toast(`有 ${n} 筆網站新案子`);vReq()}else{const el=$('#syncinfo');if(el)el.textContent=SYNC_INFO}})}
 }
 function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.items.filter(i=>i.on).map(i=>i.k);
   const slot=q.slot||nextSlot(o);
