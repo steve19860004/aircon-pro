@@ -612,6 +612,9 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   ${priceGroups().map(([g,list])=>`<h3>${esc(g)}</h3>`+list.map(p=>{const i=DB.prices.indexOf(p);const d=PRICE_DEF.find(x=>x.k===p.k);return`<div class="row" style="margin-top:6px"><div style="flex:2;font-size:14px">${esc(p.n)}<div class="muted" style="font-size:12px">${esc(d&&d.r||'')}${d&&num(p.p)!==d.p?' · 建議 '+d.p.toLocaleString():''}</div></div><div><input data-p="${i}" type="number" inputmode="decimal" value="${esc(p.p)}"></div></div>`}).join('')).join('')}</div>
   <div class="card"><h2>保養提醒</h2>${f('careMonths','預設保養週期（月）','number')}<label>LINE 提醒訊息範本</label><textarea data-s="careMsg" style="min-height:110px">${esc(s.careMsg)}</textarea>
   <div class="muted">可用：{客戶} {公司} {師傅} {位置} {上次} {電話}</div></div>
+  <div class="card"><h2>一鍵匯入設定碼</h2><div class="muted">有人給你「ACSETUP:」開頭的設定碼，貼在這裡就會自動填好網站聯動、店家資料和價格。</div>
+  <textarea id="setupCode" placeholder="ACSETUP:…" style="margin-top:8px;min-height:60px"></textarea>
+  <div class="btns"><button class="btn g" id="setupPaste">從剪貼簿貼上</button><button class="btn grow" id="setupGo">匯入</button></div></div>
   <div class="card"><h2>網站聯動（客戶線上填單、預約）</h2><div class="muted">照「網站後台設定教學」部署好 Google 後台後，把網址和 App 金鑰貼在這裡。客戶在網站送出的單子、照片、預約時段，就會自動出現在「需求單」。</div>
   ${f('apiUrl','後台網址','url','https://script.google.com/macros/s/…/exec')}${f('apiKey','App 金鑰','password')}${f('siteUrl','你的服務網站網址（選填）','url','https://…')}
   <button class="btn g s" id="atest" style="margin-top:8px">測試連線</button> <span id="ares" class="muted"></span></div>
@@ -622,6 +625,13 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.4 · 免 Root · 資料不上傳</div>`;
   $('#view').oninput=e=>{const t=e.target;if(t.dataset.s!==undefined){s[t.dataset.s]=t.type==='number'?num(t.value):t.value;save()}if(t.dataset.p!==undefined){DB.prices[+t.dataset.p].p=num(t.value);save()}};
   $('#pReset').onclick=async()=>{if(await askC('把價格表全部改回 2026 行情建議價？你改過的價錢會被覆蓋。')){DB.prices=PRICE_DEF.map(x=>Object.assign({},x));save();toast('已套用行情建議價');vSettings()}};
+  const importSetup=async t=>{const m=String(t||'').match(/ACSETUP:([A-Za-z0-9_-]+)/);if(!m)return toast('不是有效的設定碼');
+    let o;try{let b=m[1].replace(/-/g,'+').replace(/_/g,'/');while(b.length%4)b+='=';o=JSON.parse(new TextDecoder().decode(b64ToBytes(b)))}catch(e){return toast('設定碼讀不出來，請確認有完整複製')}
+    ['company','master','phone','line','address','apiUrl','apiKey','siteUrl'].forEach(k=>{if(o[k]!==undefined&&o[k]!=='')s[k]=String(o[k])});
+    if(o.prices)Object.entries(o.prices).forEach(([k,v])=>{const x=DB.prices.find(p=>p.k===k);if(x&&num(v)>0)x.p=num(v)});
+    save();vSettings();toast('設定已匯入');if(apiOn()){try{const j=await api('list',{since:Date.now()});toast(j.ok?'✓ 設定已匯入，網站聯動連線成功':'設定已匯入，但連線失敗：'+j.error)}catch(e){toast('設定已匯入，但連不到後台：'+e.message)}}};
+  $('#setupGo').onclick=()=>importSetup($('#setupCode').value);
+  $('#setupPaste').onclick=async()=>{try{const t=await navigator.clipboard.readText();if(t){$('#setupCode').value=t;importSetup(t)}else toast('剪貼簿是空的')}catch(e){toast('請在框框裡長按 → 貼上，再按匯入')}};
   $('#atest').onclick=async()=>{$('#ares').textContent='測試中…';try{const j=await api('list',{since:Date.now()});$('#ares').textContent=j.ok?'✓ 連線成功':'✗ '+j.error}catch(e){$('#ares').textContent='✗ '+e.message}};
   $('#ktest').onclick=async()=>{$('#kres').textContent='測試中…';try{const t=await gemini([{text:'只回覆「OK」兩個字'}]);$('#kres').textContent='✓ 可以使用（'+t.slice(0,10)+'）'}catch(e){$('#kres').textContent='✗ '+e.message}};
   $('#bk').onclick=()=>{const j=JSON.stringify(Object.assign({},DB,{settings:Object.assign({},DB.settings,{geminiKey:''})}));shareFile(bytesToB64(new TextEncoder().encode(j)),'application/json','冷氣師傅助手備份-'+ymd()+'.json','備份檔')};
