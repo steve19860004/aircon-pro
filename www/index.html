@@ -153,7 +153,7 @@ const PRICE_DEF=[
 const OLD_V1={incl:4,gpm:20,high:1500,rack:1500,circB:1500,circM:150,old:1000,hole:800,cover:150,wash:2500,check:800};
 function defaults(){return{
   settings:{company:'',master:'',phone:'',line:'',address:'',taxId:'',bank:'',terms:'本報價有效期限 30 天。\n安裝後保固 1 年（人為損壞除外）。',
-    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',model:'gemini-2.5-flash',careMonths:12,
+    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',model:'gemini-2.5-flash',careMonths:12,
     careMsg:'{客戶}您好，我是{公司}{師傅}。您{位置}的冷氣上次保養是 {上次}，已經快一年了，建議清洗保養，維持冷房效能和空氣品質。需要預約請直接回覆我，謝謝！'},
   prices:PRICE_DEF.map(x=>Object.assign({},x)),
   priceVer:PRICE_VER,quotes:[],customers:[],codes:[],reports:[],reqs:[]};}
@@ -612,13 +612,17 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   ${priceGroups().map(([g,list])=>`<h3>${esc(g)}</h3>`+list.map(p=>{const i=DB.prices.indexOf(p);const d=PRICE_DEF.find(x=>x.k===p.k);return`<div class="row" style="margin-top:6px"><div style="flex:2;font-size:14px">${esc(p.n)}<div class="muted" style="font-size:12px">${esc(d&&d.r||'')}${d&&num(p.p)!==d.p?' · 建議 '+d.p.toLocaleString():''}</div></div><div><input data-p="${i}" type="number" inputmode="decimal" value="${esc(p.p)}"></div></div>`}).join('')).join('')}</div>
   <div class="card"><h2>保養提醒</h2>${f('careMonths','預設保養週期（月）','number')}<label>LINE 提醒訊息範本</label><textarea data-s="careMsg" style="min-height:110px">${esc(s.careMsg)}</textarea>
   <div class="muted">可用：{客戶} {公司} {師傅} {位置} {上次} {電話}</div></div>
+  <div class="card"><h2>網站聯動（客戶線上填單、預約）</h2><div class="muted">照「網站後台設定教學」部署好 Google 後台後，把網址和 App 金鑰貼在這裡。客戶在網站送出的單子、照片、預約時段，就會自動出現在「需求單」。</div>
+  ${f('apiUrl','後台網址','url','https://script.google.com/macros/s/…/exec')}${f('apiKey','App 金鑰','password')}${f('siteUrl','你的服務網站網址（選填）','url','https://…')}
+  <button class="btn g s" id="atest" style="margin-top:8px">測試連線</button> <span id="ares" class="muted"></span></div>
   <div class="card"><h2>AI（故障碼、聲音診斷）</h2>${f('geminiKey','Gemini API 金鑰','password','AIza…')}${f('model','模型名稱')}
   <div class="muted">到 Google AI Studio 免費申請金鑰。金鑰只存在這支手機裡。</div><button class="btn g s" id="ktest" style="margin-top:8px">測試金鑰</button> <span id="kres" class="muted"></span></div>
   <div class="card"><h2>備份</h2><div class="muted">所有資料只存在這支手機。換手機或清除資料前請先備份。</div>
   <div class="btns"><button class="btn grow" id="bk">匯出備份</button><button class="btn g grow" id="rs">從備份還原</button></div></div>
-  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.2 · 免 Root · 資料不上傳</div>`;
+  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.3 · 免 Root · 資料不上傳</div>`;
   $('#view').oninput=e=>{const t=e.target;if(t.dataset.s!==undefined){s[t.dataset.s]=t.type==='number'?num(t.value):t.value;save()}if(t.dataset.p!==undefined){DB.prices[+t.dataset.p].p=num(t.value);save()}};
   $('#pReset').onclick=async()=>{if(await askC('把價格表全部改回 2026 行情建議價？你改過的價錢會被覆蓋。')){DB.prices=PRICE_DEF.map(x=>Object.assign({},x));save();toast('已套用行情建議價');vSettings()}};
+  $('#atest').onclick=async()=>{$('#ares').textContent='測試中…';try{const j=await api('list',{since:Date.now()});$('#ares').textContent=j.ok?'✓ 連線成功':'✗ '+j.error}catch(e){$('#ares').textContent='✗ '+e.message}};
   $('#ktest').onclick=async()=>{$('#kres').textContent='測試中…';try{const t=await gemini([{text:'只回覆「OK」兩個字'}]);$('#kres').textContent='✓ 可以使用（'+t.slice(0,10)+'）'}catch(e){$('#kres').textContent='✗ '+e.message}};
   $('#bk').onclick=()=>{const j=JSON.stringify(Object.assign({},DB,{settings:Object.assign({},DB.settings,{geminiKey:''})}));shareFile(bytesToB64(new TextEncoder().encode(j)),'application/json','冷氣師傅助手備份-'+ymd()+'.json','備份檔')};
   $('#rs').onclick=()=>{const f=$('#jsonPick');f.value='';f.onchange=()=>{const file=f.files[0];if(!file)return;const rd=new FileReader();rd.onload=async()=>{try{const d=JSON.parse(rd.result);if(!d.settings||!Array.isArray(d.quotes))throw 0;
@@ -705,7 +709,19 @@ function renderReport(r){
 
 /* ========== 客戶需求單 ========== */
 const FORM_URL='https://steve19860004.github.io/timeline-macrodroid-guide/acform.html';
-function formLink(){const s=DB.settings,p=new URLSearchParams();if(s.company)p.set('n',s.company);if(s.master)p.set('m',s.master);if(s.phone)p.set('t',s.phone);if(s.line)p.set('l',s.line);const q=p.toString();return FORM_URL+(q?'?'+q:'')}
+const apiOn=()=>/^(https:\/\/script\.google\.com\/|http:\/\/localhost:\d+\/)/.test((DB.settings.apiUrl||'').trim());
+async function api(action,params={},post){const u=DB.settings.apiUrl.trim();
+  const r=post?await fetch(u,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({action,key:DB.settings.apiKey.trim()},params))})
+    :await fetch(u+'?'+new URLSearchParams(Object.assign({action,key:DB.settings.apiKey.trim()},params)));
+  if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+async function syncRemote(silent){if(!apiOn())return 0;try{const j=await api('list',{since:0});if(!j.ok)throw new Error(j.error);let n=0;
+  j.items.forEach(it=>{let q=DB.reqs.find(x=>x.rid===it.id);
+    if(q){q.rstatus=it.status;if(it.slot)q.slot=Object.assign(q.slot||{},{date:it.slot.date,slot:it.slot.time,fromCustomer:true})}
+    else{n++;const dt=new Date(it.at);DB.reqs.push({id:uid(),rid:it.id,remote:true,got:ymd(dt),o:Object.assign({svc:[],d:{}},it.data),status:'新需求',rstatus:it.status,photos:it.photos||[],slot:it.slot?{date:it.slot.date,slot:it.slot.time,fromCustomer:true}:null})}});
+  save();if(!silent)toast(n?`同步完成：${n} 筆新案子`:'沒有新案子');return n}catch(e){if(!silent)toast('同步失敗：'+e.message);return 0}}
+const PHOTO_CACHE={};
+function openPhoto(src){const d=document.createElement('div');d.className='sheet open';d.style.zIndex=45;d.style.alignItems='center';d.innerHTML=`<img src="${src}" style="max-width:100%;max-height:92vh;border-radius:8px">`;d.onclick=()=>d.remove();document.body.appendChild(d)}
+function formLink(){const s=DB.settings,p=new URLSearchParams();if(s.company)p.set('n',s.company);if(s.master)p.set('m',s.master);if(s.phone)p.set('t',s.phone);if(s.line)p.set('l',s.line);if(apiOn())p.set('api',s.apiUrl.trim());const q=p.toString();return FORM_URL+(q?'?'+q:'')}
 function decodeReq(text){const m=String(text||'').match(/#AC1:([A-Za-z0-9_-]+)/);if(!m)return null;
   try{let b=m[1].replace(/-/g,'+').replace(/_/g,'/');while(b.length%4)b+='=';const o=JSON.parse(new TextDecoder().decode(b64ToBytes(b)));return o&&o.v===1?o:null}catch(e){return null}}
 const SVCN={cold:'不冷／不夠冷',heat:'暖氣不熱',leak:'漏水／滴水',noise:'有怪聲',smell:'有異味',power:'跳電／開不了機',code:'面板閃燈／代碼',wash:'清洗保養',install:'安裝新機／移機',other:'其他'};
@@ -762,12 +778,13 @@ let RQ=null;
 function nextSlot(o){const want=o.times||[];const map={0:'週日',6:'週六'};for(let i=1;i<=10;i++){const d=new Date();d.setDate(d.getDate()+i);const dow=d.getDay();const lab=map[dow]||'平日';
   const ok=!want.length||want.some(t=>t.startsWith(lab)||t===lab);if(ok){const t=(want.find(t=>t.startsWith(lab))||'').replace(lab,'');return{date:ymd(d),slot:t||'下午'}}}return{date:addDays(ymd(),1),slot:'下午'}}
 function vReq(){const link=formLink();
-  $('#view').innerHTML=`<div class="card"><h2>我的冷氣問題填寫單</h2><div class="muted">把這個連結傳給客戶，客戶點一點就能把狀況說清楚，填完會用 LINE 傳回給你。${DB.settings.company||DB.settings.master?'':'<br><b>先到 ⚙︎ 設定填店名和電話</b>，表單上才會顯示你的名字。'}</div>
+  $('#view').innerHTML=`<div class="card"><h2>我的冷氣問題填寫單</h2><div class="muted">把這個連結傳給客戶，客戶點一點就能把狀況說清楚${apiOn()?'、上傳照片、直接選你空著的時段，送出後會自動出現在下面的「收到的需求」':'，填完會用 LINE 傳回給你'}。${DB.settings.company||DB.settings.master?'':'<br><b>先到 ⚙︎ 設定填店名和電話</b>，表單上才會顯示你的名字。'}</div>
    <div class="btns"><button class="btn ok grow" id="fsend">用 LINE 傳給客戶</button><button class="btn g" id="fcopy">複製連結</button><button class="btn g" id="fopen">預覽</button></div></div>
-  <div class="card"><h2>分析客戶傳來的填寫單</h2><div class="muted">在 LINE 長按客戶傳來的填寫單 → 複製，貼到下面。</div>
+  ${apiOn()?'<div class="btns" style="margin:0 0 10px"><button class="btn grow" id="rqsync">⟳ 同步網站新案子</button></div>':''}
+  <div class="card"><h2>${apiOn()?'貼上用 LINE 傳來的填寫單':'分析客戶傳來的填寫單'}</h2><div class="muted">在 LINE 長按客戶傳來的填寫單 → 複製，貼到下面。</div>
    <textarea id="rqtext" placeholder="貼上客戶傳來的【冷氣問題填寫單】" style="margin-top:8px"></textarea>
    <div class="btns"><button class="btn g" id="rqpaste">從剪貼簿貼上</button><button class="btn grow" id="rqgo">分析並產生回覆</button></div></div>
-  <div class="card"><h2 style="margin-bottom:4px">收到的需求</h2>${DB.reqs.slice().reverse().map(q=>`<div class="item" data-qid="${q.id}"><div class="grow"><div class="t">${esc(q.o.name||'客戶')} · ${esc((q.o.svc||[]).map(k=>SVCN[k]).join('、'))}</div><div class="muted">${esc(q.got)} ${esc(q.o.addr||'')}</div></div><span class="tag ${q.status==='已回覆'?'ok':q.status==='已成交'?'pri':'warn'}">${esc(q.status)}</span></div>`).join('')||'<div class="empty">還沒有。客戶填好傳來後，貼上分析就會出現在這裡。</div>'}</div>`;
+  <div class="card"><h2 style="margin-bottom:4px">收到的需求</h2>${DB.reqs.slice().reverse().map(q=>`<div class="item" data-qid="${q.id}"><div class="grow"><div class="t">${esc(q.o.name||'客戶')} · ${esc((q.o.svc||[]).map(k=>SVCN[k]).join('、'))}</div><div class="muted">${esc(q.got)} ${esc(q.o.addr||'')}${q.slot&&q.slot.fromCustomer?' · 預約 '+esc(q.slot.date.slice(5))+' '+esc(q.slot.slot):''}${q.remote?' · 網站':''}</div></div><span class="tag ${q.status==='已回覆'?'ok':q.status==='已成交'?'pri':'warn'}">${esc(q.status)}</span>${q.rstatus?`<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':q.rstatus==='已取消'?'bad':'pri'}" style="margin-left:4px">${esc(q.rstatus)}</span>`:''}</div>`).join('')||'<div class="empty">還沒有。客戶填好傳來後，貼上分析就會出現在這裡。</div>'}</div>`;
   $('#fsend').onclick=()=>lineShare(`您好，我是${DB.settings.company||''}${DB.settings.master||''}。麻煩您點下面連結，選一選冷氣的狀況（大約 1 分鐘），填完按送出傳給我，我看了馬上回覆報價和可以過去的時間，謝謝！\n${link}`);
   $('#fcopy').onclick=async()=>{try{await navigator.clipboard.writeText(link);toast('已複製連結')}catch(e){$('#rqtext').value=link;toast('無法自動複製，連結已放在下方框框')}};
   $('#fopen').onclick=()=>openExt(link);
@@ -777,6 +794,8 @@ function vReq(){const link=formLink();
     const dup=DB.reqs.find(q=>q.o.at===o.at&&q.o.phone===o.phone);if(dup)return openReq(dup);
     const q={id:uid(),got:ymd(),raw:t,o,status:'新需求'};DB.reqs.push(q);save();openReq(q)};
   document.querySelectorAll('[data-qid]').forEach(el=>el.onclick=()=>{const q=DB.reqs.find(x=>x.id===el.dataset.qid);if(q)openReq(q)});
+  if($('#rqsync'))$('#rqsync').onclick=async()=>{$('#rqsync').disabled=true;$('#rqsync').textContent='同步中…';await syncRemote();vReq()};
+  if(apiOn()&&!vReq._auto){vReq._auto=1;syncRemote(true).then(n=>{if(n&&cur==='req'){toast(`有 ${n} 筆網站新案子`);vReq()}})}
 }
 function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.items.filter(i=>i.on).map(i=>i.k);
   const slot=q.slot||nextSlot(o);
@@ -784,17 +803,18 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.it
   openSheet(`<div class="hd"><h2>${esc(o.name||'客戶')}的需求</h2><button class="btn s g" id="qqx">關閉</button></div>
   <div class="card"><div class="t">${esc(detail)}</div><div class="muted">${esc([o.kind,o.brand,o.units&&(String(o.units).includes('台')?o.units:o.units+' 台'),o.age&&'用了 '+o.age,o.wash&&'上次清洗 '+o.wash].filter(Boolean).join('／'))}</div>
    <div class="muted">${esc(o.phone||'')} ${esc(o.addr||'')}</div>${o.times&&o.times.length?`<div class="muted">方便：${esc(o.times.join('、'))}${o.urgent?'（'+esc(o.urgent)+'）':''}</div>`:''}
-   ${Object.keys(d).length?`<div style="margin-top:6px;font-size:14px">${Object.values(d).map(v=>esc(Array.isArray(v)?v.join('、'):v)).join('；')}</div>`:''}${o.code?`<div style="font-size:14px">代碼：${esc(o.code)}</div>`:''}${o.note?`<div style="font-size:14px">備註：${esc(o.note)}</div>`:''}${o.ph?`<div class="muted">客戶有 ${o.ph} 張照片另外傳到 LINE</div>`:''}</div>
+   ${Object.keys(d).length?`<div style="margin-top:6px;font-size:14px">${Object.values(d).map(v=>esc(Array.isArray(v)?v.join('、'):v)).join('；')}</div>`:''}${o.code?`<div style="font-size:14px">代碼：${esc(o.code)}</div>`:''}${o.note?`<div style="font-size:14px">備註：${esc(o.note)}</div>`:''}${q.remote&&(q.photos||[]).length?`<div class="photos" id="qqph" style="margin-top:8px">${q.photos.map(()=>'<div class="muted" style="width:76px;height:76px;border:1px solid var(--line);border-radius:8px;display:grid;place-items:center;font-size:12px">載入中</div>').join('')}</div>`:o.ph?`<div class="muted">客戶有 ${o.ph} 張照片另外傳到 LINE</div>`:''}
+   ${q.remote?`<div class="btns">${q.rstatus&&q.rstatus!=='已確認'&&q.rstatus!=='已取消'&&q.slot?'<button class="btn s ok" id="qqok">確認預約</button>':''}${q.slot&&q.rstatus!=='已取消'?'<button class="btn s r" id="qqcancel">取消預約</button>':''}<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':'pri'}" style="align-self:center">${esc(q.rstatus||'')}</span></div>`:''}</div>
   ${A.warn.map(w=>`<div class="warnbox" style="margin-bottom:8px;background:#fbe9e9;border-color:#e9b8b8;color:#8a1f1f">${esc(w)}</div>`).join('')}
   <div class="card"><h3 style="margin-top:0">可能原因（參考）</h3><ul style="margin:0;padding-left:1.2em">${A.causes.map(c=>`<li>${esc(c)}</li>`).join('')||'<li>資料不夠，建議電話問一下或到現場看</li>'}</ul>
    ${A.checks.length?`<h3>到場先檢查</h3><ul style="margin:0;padding-left:1.2em">${A.checks.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>`:''}
    <div class="btns"><button class="btn s g" id="qqai">AI 判讀（更詳細）</button></div><div id="qqaiout"></div></div>
   <div class="card"><h3 style="margin-top:0">報價項目（勾選要放進回覆的）</h3><div id="qqitems"></div><div id="qqsum" class="sum big"></div>
    <div class="muted">單價來自你的價格表，可以到報價單裡再改。</div></div>
-  <div class="card"><h3 style="margin-top:0">可以過去的時間</h3><div class="row"><div><label style="margin-top:0">日期</label><input type="date" id="qqdate" value="${esc(slot.date)}"></div><div><label style="margin-top:0">時段</label><select id="qqslot">${['上午','下午','晚上'].map(t=>`<option ${slot.slot===t?'selected':''}>${t}</option>`).join('')}</select></div></div>
+  <div class="card"><h3 style="margin-top:0">${q.slot&&q.slot.fromCustomer?'客戶選的時間（可以改）':'可以過去的時間'}</h3><div class="row"><div><label style="margin-top:0">日期</label><input type="date" id="qqdate" value="${esc(slot.date)}"></div><div><label style="margin-top:0">時段</label><select id="qqslot">${[...new Set(['上午','下午','晚上'].concat(/^\d/.test(slot.slot)?[slot.slot]:[]))].map(t=>`<option ${slot.slot===t?'selected':''}>${t}</option>`).join('')}</select></div></div>
    <div class="muted">預估工時 ${A.hourText}</div></div>
   <div class="card"><h3 style="margin-top:0">回覆內容（可以改）</h3><textarea id="qqmsg" style="min-height:190px"></textarea>
-   <div class="btns"><button class="btn ok grow" id="qqline">用 LINE 回覆</button><button class="btn g" id="qqcopy">複製</button></div></div>
+   <div class="btns">${o.phone?'<button class="btn ok grow" id="qqsms">傳簡訊回覆</button>':''}<button class="btn g grow" id="qqline">用 LINE 回覆</button><button class="btn g" id="qqcopy">複製</button></div></div>
   <div class="btns"><button class="btn g grow" id="qqquote">轉成估價單</button><button class="btn g grow" id="qqcust">存進客戶名單</button>${o.phone?`<button class="btn g" id="qqtel">撥電話</button>`:''}</div>
   <div class="btns"><button class="btn r" id="qqdel">刪除這筆</button></div>`);
   const sel=new Set(q.sel);
@@ -809,10 +829,17 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.it
     if(A.items.some(i=>i.k==='check')&&!sel.has('check')&&picked.length)L.push(`（如果到現場檢查後決定不修，只收到府檢測費 ${money(P('check'))}）`);
     if(opt.length)L.push(`如果現場發現還需要${opt.slice(0,2).map(i=>i.name.replace(/（.*?）/g,'')).join('或')}，會先跟您說明價格，您同意才施工。`);
     if(A.warn.length)L.push('⚠️ '+A.warn[0].replace('客戶說有燒焦味：請先提醒客戶','建議您先').replace('一開就跳電：請客戶先','建議您先'));
+    if(q.slot&&q.slot.fromCustomer&&q.slot.date===dt&&q.slot.slot===$('#qqslot').value)L.push(`您預約的 ${dt.slice(5).replace('-','/')}（${dw}）${$('#qqslot').value} 我會準時過去，大約需要 ${A.hourText.replace('約 ','').replace('約','')}，有變動會先跟您聯絡。`);else
     L.push(`我可以 ${dt.slice(5).replace('-','/')}（${dw}）${$('#qqslot').value}過去，大約需要 ${A.hourText.replace('約 ','').replace('約','')}，這個時間方便嗎？`);
     $('#qqmsg').value=L.join('\n')};
   drawItems();msg();$('#qqdate').onchange=()=>{q.slot={date:$('#qqdate').value,slot:$('#qqslot').value};save();msg()};$('#qqslot').onchange=$('#qqdate').onchange;
   $('#qqx').onclick=()=>{closeSheet();if(cur==='req')vReq()};
+  if($('#qqsms'))$('#qqsms').onclick=()=>{q.status=q.status==='已成交'?q.status:'已回覆';q.reply=$('#qqmsg').value;save();location.href='sms:'+String(o.phone).replace(/[^\d+]/g,'')+'?body='+encodeURIComponent($('#qqmsg').value)};
+  const setR=async st=>{try{const j=await api('status',{id:q.rid,status:st},true);if(!j.ok)throw new Error(j.error);q.rstatus=st;save();toast(st==='已確認'?'已確認，日曆上的預約改成綠色':'已取消，日曆上的預約已刪除');openReq(q)}catch(e){toast('更新失敗：'+e.message)}};
+  if($('#qqok'))$('#qqok').onclick=()=>setR('已確認');
+  if($('#qqcancel'))$('#qqcancel').onclick=async()=>{if(await askC('取消這筆預約？Google 日曆上的預約會一起刪掉。'))setR('已取消')};
+  if($('#qqph')){const box=$('#qqph');q.photos.forEach(async(id,i)=>{try{if(!PHOTO_CACHE[id]){const j=await api('photo',{id});if(!j.ok)throw 0;PHOTO_CACHE[id]=j.data}
+    const el=box.children[i];if(!el)return;const im=document.createElement('img');im.src=PHOTO_CACHE[id];im.onclick=()=>openPhoto(PHOTO_CACHE[id]);box.replaceChild(im,el)}catch(e){const el=box.children[i];if(el)el.textContent='載入失敗'}})}
   $('#qqline').onclick=()=>{q.status=q.status==='已成交'?q.status:'已回覆';q.reply=$('#qqmsg').value;if(!DB.reqs.includes(q))DB.reqs.push(q);save();lineShare($('#qqmsg').value)};
   $('#qqcopy').onclick=async()=>{try{await navigator.clipboard.writeText($('#qqmsg').value);toast('已複製')}catch(e){toast('請長按文字框複製')}};
   if($('#qqtel'))$('#qqtel').onclick=()=>{location.href='tel:'+o.phone};
