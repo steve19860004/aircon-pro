@@ -83,6 +83,7 @@ details[open] summary::after{content:"−"}
 details p{color:var(--sub)}
 .log{margin-top:20px;border-left:4px solid var(--blue);padding-left:18px}
 .log time{font-weight:700;color:var(--blue)}
+.pt{width:100%;border-collapse:collapse;font-size:15px}.pt th,.pt td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}.pt th{color:var(--sub);font-weight:500}.pt th:last-child{text-align:right}.pt td:last-child{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:700}
 .cta{background:var(--deep);color:#fff;text-align:center}
 .cta h2{margin-bottom:14px}.cta p{color:#c4d8ee;margin-bottom:28px}
 footer{padding:28px 0 40px;font-size:14px;color:var(--sub)}
@@ -146,7 +147,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-betw
   <div class="feat rev">
    <div><div class="kicker"><svg><use href="#i-ruler"/></svg>現場勘查估價</div>
     <h3>量完就算好，不用再按計算機</h3>
-    <ul><li>填銅管長度，自動算超出米數和追加冷媒克數</li><li>專用迴路、機架、排水泵、打洞、裝飾管、拆舊機，勾一勾就加進去</li><li>價格表改成你自己的行情，以後每次都照這個算</li><li>附坪數試算：西曬、頂樓、人多自動加成</li><li>算完一鍵變成估價單，照片一起帶過去</li></ul>
+    <ul><li>填 kW，自動套用對應級距的基本安裝費（窗型、分離式、吊隱式分開算）</li><li>填銅管長度，自動算延長米數，2分3分、2分4分管價分開；超過免追加長度才算冷媒</li><li>專用迴路、機架、遮雨棚、排水器、抽水馬達、洗孔（磚牆／RC）、封板、樓層搬運、拆舊機，勾一勾就加進去</li><li>附坪數試算：西曬、頂樓、人多自動加成</li><li>算完一鍵變成估價單，照片一起帶過去</li></ul>
    </div>
    <div class="shot"><img src="img/survey.jpg" alt="勘查估價畫面" loading="lazy"></div>
   </div>
@@ -180,7 +181,33 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-betw
  </div>
 </section>
 
-<section class="band ice">
+<section class="band ice" id="prices">
+ <div class="wrap">
+  <div class="feat rev" style="border:0;padding:0">
+   <div><div class="kicker"><svg><use href="#i-cash"/></svg>內建 2026 行情價目表</div>
+    <h3>不知道怎麼開價？先看行情</h3>
+    <p>價格表預設就是 2026 年的市場行情，每一項底下都標出行情區間，改成你的價錢後，旁邊會顯示建議價方便對照。</p>
+    <div style="overflow-x:auto;margin-top:14px"><table class="pt">
+     <tr><th>項目</th><th>行情參考</th></tr>
+     <tr><td>分離式安裝（依 kW 分 6 級）</td><td>3,500–9,000</td></tr>
+     <tr><td>窗型安裝（依 kW 分 5 級）</td><td>1,200–2,500</td></tr>
+     <tr><td>銅管延長 2分3分／每米</td><td>350–450</td></tr>
+     <tr><td>銅管延長 2分4分、5分／每米</td><td>450–600</td></tr>
+     <tr><td>追加冷媒／每次</td><td>800–3,000</td></tr>
+     <tr><td>220V 專用迴路／每組</td><td>2,000–2,500</td></tr>
+     <tr><td>洗孔（磚牆／RC）</td><td>600–1,200</td></tr>
+     <tr><td>室外機架</td><td>1,200–3,000</td></tr>
+     <tr><td>拆舊機（分離式）</td><td>1,500–3,000</td></tr>
+     <tr><td>分離式清洗（掛洗／拆洗）</td><td>1,800–4,500</td></tr>
+    </table></div>
+    <p class="note">共 38 項收費，2026 年 11 月整理自 PRO360 價目統計與冷氣行公開價目。各地行情差很多，只能當起點，請改成你自己的價錢。</p>
+   </div>
+   <div class="shot"><img src="img/prices.jpg" alt="價格表行情畫面" loading="lazy"></div>
+  </div>
+ </div>
+</section>
+
+<section class="band">
  <div class="wrap">
   <h2>一個案子從頭到尾</h2>
   <div class="flow">
@@ -218,7 +245,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-betw
 <section class="band ice">
  <div class="wrap">
   <h2>更新紀錄</h2>
-  <div class="log"><p><time>2026-11-29</time>　v1.0.1 第一版：報價單、勘查估價、保養提醒、故障碼、聲音診斷。</p></div>
+  <div class="log"><p><time>2026-11-29</time>　v1.1：價格表換成 2026 行情建議價（38 項收費，每項標出行情區間），基本安裝依 kW 分級，勘查估價加入排水管、樓層搬運、封板、插座、遮雨棚、RC 洗孔等項目。</p><p><time>2026-11-29</time>　v1.0.1 第一版：報價單、勘查估價、保養提醒、故障碼、聲音診斷。</p></div>
  </div>
 </section>
 

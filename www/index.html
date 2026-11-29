@@ -57,7 +57,7 @@ input[type=checkbox]{width:auto;margin-right:6px;transform:scale(1.2)}
 .photos{display:flex;gap:6px;flex-wrap:wrap}
 .photos img{width:76px;height:76px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
 .sig{width:100%;height:160px;background:#fff;border:1px dashed #9aa8b6;border-radius:8px;touch-action:none}
-.sum{display:flex;justify-content:space-between;padding:2px 0}
+.sum{display:flex;justify-content:space-between;gap:12px;padding:3px 0}.sum span:last-child{white-space:nowrap}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#14202e;color:#fff;padding:9px 16px;border-radius:99px;font-size:14px;z-index:50;opacity:0;transition:.25s;pointer-events:none;max-width:90vw}
 .toast.on{opacity:1}
 .ai{white-space:pre-wrap;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px}
@@ -100,33 +100,67 @@ function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clea
 const isNative=()=>!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
 const plug=n=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins[n];
 
+/* 2026 行情建議價（2026-11 整理：PRO360 2026 價目統計、冷氣行公開價目、電商安裝經驗分享） */
+const PRICE_VER=2;
+const PRICE_DEF=[
+ {g:'基本安裝',k:'s1',n:'分離式安裝 2.2–2.9kW',p:3500,r:'行情約 3,500–4,000'},
+ {g:'基本安裝',k:'s2',n:'分離式安裝 3.0–4.5kW',p:4300,r:'行情約 4,000–4,500'},
+ {g:'基本安裝',k:'s3',n:'分離式安裝 4.6–6.4kW',p:5500,r:'行情約 4,500–5,500'},
+ {g:'基本安裝',k:'s4',n:'分離式安裝 6.5–9.2kW',p:6500,r:'行情約 6,000–6,500'},
+ {g:'基本安裝',k:'s5',n:'分離式安裝 9.3–11kW',p:7500,r:'行情約 6,500–7,500'},
+ {g:'基本安裝',k:'s6',n:'分離式安裝 12–15kW',p:9000,r:'行情約 7,000–9,000'},
+ {g:'基本安裝',k:'hide',n:'吊隱式安裝（基本）',p:6250,r:'行情約 3,500–9,000'},
+ {g:'基本安裝',k:'w1',n:'窗型安裝 2.2–2.9kW',p:1200,r:'行情約 1,200'},
+ {g:'基本安裝',k:'w2',n:'窗型安裝 3.0–4.5kW',p:1300,r:'行情約 1,300'},
+ {g:'基本安裝',k:'w3',n:'窗型安裝 4.6–6.4kW',p:1500,r:'行情約 1,500'},
+ {g:'基本安裝',k:'w4',n:'窗型安裝 6.5–9.2kW',p:1700,r:'行情約 1,700'},
+ {g:'基本安裝',k:'w5',n:'窗型安裝 9.3kW 以上',p:2500,r:'行情約 2,500'},
+ {g:'估價設定',k:'incl',n:'基本安裝含銅管長度（米）',p:5,isNum:1,r:'業界常見 5 米'},
+ {g:'估價設定',k:'gasFree',n:'免追加冷媒的管長（米）',p:10,isNum:1,r:'依機型手冊，常見 7.5–10 米'},
+ {g:'估價設定',k:'gpm',n:'追加冷媒（每米幾克）',p:20,isNum:1,r:'常見 10–20 克，依手冊'},
+ {g:'管線',k:'pipe3',n:'銅管延長 2分3分（每米）',p:400,r:'行情約 350–450'},
+ {g:'管線',k:'pipe4',n:'銅管延長 2分4分／5分（每米）',p:500,r:'行情約 450–600'},
+ {g:'管線',k:'insul',n:'保溫軟管（每米）',p:135,r:'行情約 120–150'},
+ {g:'管線',k:'cover',n:'裝飾管／管槽（每米）',p:150,r:'依材料自訂'},
+ {g:'管線',k:'gasT',n:'追加冷媒（每台每次）',p:2000,r:'行情約 800–3,000'},
+ {g:'電力',k:'circB',n:'220V 專用迴路（每組）',p:2200,r:'行情約 2,000–2,500'},
+ {g:'電力',k:'circM',n:'電源線延長（每米）',p:100,r:'行情約 80–120'},
+ {g:'電力',k:'outlet',n:'更換或加裝插座',p:600,r:'行情約 400–1,200'},
+ {g:'排水',k:'drainM',n:'排水管延長（每米）',p:65,r:'行情約 50–80'},
+ {g:'排水',k:'drainer',n:'排水器',p:900,r:'行情約 800–1,000'},
+ {g:'排水',k:'motor',n:'抽水馬達',p:2200,r:'行情約 2,000–2,500'},
+ {g:'加價項目',k:'hole',n:'磚牆洗孔（每孔）',p:800,r:'行情約 600–800'},
+ {g:'加價項目',k:'holeRC',n:'RC 牆洗孔（每孔）',p:1200,r:'行情約 1,000 以上'},
+ {g:'加價項目',k:'plate',n:'冷氣孔封板',p:250,r:'行情約 200–300'},
+ {g:'加價項目',k:'rack',n:'室外機架',p:1500,r:'行情約 1,200–3,000'},
+ {g:'加價項目',k:'rain',n:'遮雨棚',p:1100,r:'行情約 1,000–1,200'},
+ {g:'加價項目',k:'high',n:'高空／吊掛作業',p:2000,r:'行情約 2,000 起'},
+ {g:'加價項目',k:'floor',n:'無電梯搬運（每層）',p:100,r:'行情約 100／層'},
+ {g:'拆機移機',k:'old',n:'拆舊機（分離式）',p:1500,r:'行情約 1,500–3,000'},
+ {g:'拆機移機',k:'oldW',n:'拆舊機（窗型）',p:800,r:'行情約 500–1,500'},
+ {g:'拆機移機',k:'move',n:'分離式移機（原地）',p:5000,r:'行情約 4,000 起'},
+ {g:'拆機移機',k:'moveW',n:'窗型移機（原地）',p:2000,r:'行情約 1,600–2,500'},
+ {g:'清洗維修',k:'wash',n:'分離式清洗（掛洗，每台）',p:2000,r:'行情約 1,800–2,500'},
+ {g:'清洗維修',k:'washD',n:'分離式清洗（拆洗，每台）',p:3500,r:'行情約 2,500–4,500'},
+ {g:'清洗維修',k:'washO',n:'室外機清洗（每台）',p:800,r:'行情約 300–1,500'},
+ {g:'清洗維修',k:'check',n:'到府檢測費（不維修時）',p:600,r:'行情約 500–800'}];
+/* v1 舊預設值：使用者沒改過的就自動換成新行情 */
+const OLD_V1={incl:4,gpm:20,high:1500,rack:1500,circB:1500,circM:150,old:1000,hole:800,cover:150,wash:2500,check:800};
 function defaults(){return{
   settings:{company:'',master:'',phone:'',line:'',address:'',taxId:'',bank:'',terms:'本報價有效期限 30 天。\n安裝後保固 1 年（人為損壞除外）。',
     prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',model:'gemini-2.5-flash',careMonths:12,
     careMsg:'{客戶}您好，我是{公司}{師傅}。您{位置}的冷氣上次保養是 {上次}，已經快一年了，建議清洗保養，維持冷房效能和空氣品質。需要預約請直接回覆我，謝謝！'},
-  prices:[
-    {k:'base',n:'分離式標準安裝（含基本管長）',p:3000},
-    {k:'incl',n:'基本安裝含銅管長度（米）',p:4,isNum:1},
-    {k:'pipe',n:'超出銅管（每米）',p:600},
-    {k:'gpm',n:'追加冷媒（每米幾克）',p:20,isNum:1},
-    {k:'gas',n:'冷媒（每 100 克）',p:300},
-    {k:'high',n:'高空／吊掛作業',p:1500},
-    {k:'rack',n:'室外機架',p:1500},
-    {k:'pump',n:'排水泵',p:2500},
-    {k:'circB',n:'專用電源迴路（開關＋基本）',p:1500},
-    {k:'circM',n:'電源配線（每米）',p:150},
-    {k:'old',n:'拆除舊機',p:1000},
-    {k:'hole',n:'牆面打洞（每孔）',p:800},
-    {k:'cover',n:'裝飾管（每米）',p:150},
-    {k:'wash',n:'分離式冷氣清洗保養（每台）',p:2500},
-    {k:'check',n:'到府檢修（車馬費）',p:800}],
-  quotes:[],customers:[],codes:[]};}
+  prices:PRICE_DEF.map(x=>Object.assign({},x)),
+  priceVer:PRICE_VER,quotes:[],customers:[],codes:[]};}
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s){const d=defaults();d.settings=Object.assign(d.settings,s.settings||{});
-  if(s.prices&&s.prices.length){const m={};s.prices.forEach(p=>m[p.k]=p);d.prices=d.prices.map(p=>m[p.k]?Object.assign(p,{p:m[p.k].p}):p)}
+  if(s.prices&&s.prices.length){const m={};s.prices.forEach(p=>m[p.k]=p);const ver=s.priceVer||1;
+    d.prices=d.prices.map(p=>{const o=m[p.k];if(!o)return p;if(ver<2&&OLD_V1[p.k]!==undefined&&num(o.p)===OLD_V1[p.k])return p;return Object.assign(p,{p:o.p})})}
+  d.priceVer=PRICE_VER;
   d.quotes=s.quotes||[];d.customers=s.customers||[];d.codes=s.codes||[];return d}}catch(e){}return defaults()}
 let DB=load();
 function save(){try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){toast('儲存失敗（空間不足？照片太多可先刪除）')}}
 const P=k=>{const x=DB.prices.find(p=>p.k===k);return x?num(x.p):0};
+function priceGroups(){const m=new Map();DB.prices.forEach(p=>{if(!m.has(p.g))m.set(p.g,[]);m.get(p.g).push(p)});return[...m]}
 const PN=k=>{const x=DB.prices.find(p=>p.k===k);return x?x.n:k};
 
 function b64ToBytes(b){const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u}
@@ -223,7 +257,7 @@ function editQuote(q,isNew){
   <label>地址</label><input id="qca" value="${esc(q.cAddr)}"><label class="chk"><input type="checkbox" id="qsavec" ${isNew?'checked':''}>同時存入客戶名單</label></div>
   <div class="card"><h3 style="margin-top:0">項目</h3><div class="li muted" style="font-size:12px"><span>品名</span><span>數量</span><span>單價</span><span></span></div><div id="qitems"></div>
   <div class="btns"><button class="btn s" id="qadd">＋ 空白項目</button></div><label>常用項目（價格表）</label>
-  <div class="chips" style="flex-wrap:wrap">${DB.prices.filter(p=>!p.isNum).map(p=>`<button class="chip" data-pk="${p.k}">${esc(p.n)}</button>`).join('')}</div>
+  ${priceGroups().filter(([g])=>g!=='估價設定').map(([g,list])=>`<div class="muted" style="margin:6px 0 4px">${esc(g)}</div><div class="chips" style="flex-wrap:wrap">${list.map(p=>`<button class="chip" data-pk="${p.k}">${esc(p.n)}</button>`).join('')}</div>`).join('')}
   <div class="row"><div><label>折扣金額</label><input id="qdisc" type="number" inputmode="numeric" value="${q.discount||''}"></div><div><label>稅率 %</label><input id="qtax" type="number" inputmode="decimal" value="${q.tax||0}"></div></div>
   <div id="qsum" style="margin-top:10px"></div></div>
   <div class="card"><label style="margin-top:0">備註／條款</label><textarea id="qnote" placeholder="例：施工時間、保固說明">${esc(q.note||(I?'':DB.settings.terms))}</textarea>
@@ -331,7 +365,7 @@ function canvasToPdf(cv){
 
 /* ========== 勘查估價 ========== */
 let SV=null;
-function freshSurvey(){return{cName:'',cPhone:'',cAddr:'',kind:'分離式壁掛',kw:'',gas:'R32',pipe:P('incl'),gpm:P('gpm'),floor:1,high:false,rack:false,pump:false,circ:0,old:false,holes:0,cover:0,units:1,ping:'',west:false,top:false,many:false,photos:[],note:''}}
+function freshSurvey(){return{cName:'',cPhone:'',cAddr:'',kind:'分離式壁掛',kw:'',gas:'R32',pipe:P('incl'),gpm:P('gpm'),floors:0,high:false,rack:false,rain:false,drainer:false,motor:false,plate:false,outlet:false,circ:0,cordM:0,drain:0,old:false,holes:0,holeType:'磚牆',cover:0,units:1,ping:'',west:false,top:false,many:false,photos:[],note:''}}
 function vSurvey(){
   if(!SV)SV=freshSurvey();const v=SV;
   $('#view').innerHTML=`<div class="card"><h2>坪數試算（參考）</h2><div class="row"><div><label>坪數</label><input id="sping" type="number" inputmode="decimal" value="${esc(v.ping)}"></div><div id="spingR" class="muted" style="align-self:end"></div></div>
@@ -343,23 +377,27 @@ function vSurvey(){
   <div><label>冷媒</label><select id="sgas">${['R32','R410A','R22'].map(k=>`<option ${v.gas===k?'selected':''}>${k}</option>`).join('')}</select></div></div>
   <div class="row"><div><label>能力 kW</label><input id="skw" type="number" inputmode="decimal" value="${esc(v.kw)}"></div><div><label>台數</label><input id="sunits" type="number" inputmode="numeric" value="${esc(v.units)}"></div></div>
   <div class="row"><div><label>銅管長度（米／台）</label><input id="spipe" type="number" inputmode="decimal" value="${esc(v.pipe)}"></div><div><label>追加冷媒 克/米</label><input id="sgpm" type="number" inputmode="decimal" value="${esc(v.gpm)}"></div></div>
-  <div class="muted">追加冷媒量請以該機型安裝手冊為準，這裡只是預填。</div>
-  <div class="row"><div><label>專用迴路配線（米，0＝不用）</label><input id="scirc" type="number" inputmode="decimal" value="${esc(v.circ)}"></div><div><label>打牆洞（孔）</label><input id="sholes" type="number" inputmode="numeric" value="${esc(v.holes)}"></div></div>
-  <div class="row"><div><label>裝飾管（米）</label><input id="scover" type="number" inputmode="decimal" value="${esc(v.cover)}"></div><div><label>樓層</label><input id="sfloor" type="number" inputmode="numeric" value="${esc(v.floor)}"></div></div>
-  <label class="chk"><input type="checkbox" id="shigh" ${v.high?'checked':''}>需要高空／吊掛作業</label><label class="chk"><input type="checkbox" id="srack" ${v.rack?'checked':''}>需要室外機架</label>
-  <label class="chk"><input type="checkbox" id="spump" ${v.pump?'checked':''}>需要排水泵</label><label class="chk"><input type="checkbox" id="sold" ${v.old?'checked':''}>拆除舊機</label>
+  <div class="muted">超過「免追加冷媒的管長」（設定裡改，預設 10 米）才算追加冷媒，實際請以該機型安裝手冊為準。</div>
+  <div class="row"><div><label>專用迴路配線（米，0＝不用）</label><input id="scirc" type="number" inputmode="decimal" value="${esc(v.circ)}"></div><div><label>電源線延長（米）</label><input id="scord" type="number" inputmode="decimal" value="${esc(v.cordM)}"></div></div>
+  <div class="row"><div><label>洗孔（孔）</label><input id="sholes" type="number" inputmode="numeric" value="${esc(v.holes)}"></div><div><label>牆面</label><select id="shtype">${['磚牆','RC 牆'].map(k=>`<option ${v.holeType===k?'selected':''}>${k}</option>`).join('')}</select></div></div>
+  <div class="row"><div><label>排水管延長（米）</label><input id="sdrain" type="number" inputmode="decimal" value="${esc(v.drain)}"></div><div><label>裝飾管／管槽（米）</label><input id="scover" type="number" inputmode="decimal" value="${esc(v.cover)}"></div></div>
+  <div class="row"><div><label>無電梯搬運（幾層）</label><input id="sfloors" type="number" inputmode="numeric" value="${esc(v.floors)}"></div><div></div></div>
+  <label class="chk"><input type="checkbox" id="shigh" ${v.high?'checked':''}>高空／吊掛作業</label><label class="chk"><input type="checkbox" id="srack" ${v.rack?'checked':''}>室外機架</label>
+  <label class="chk"><input type="checkbox" id="srain" ${v.rain?'checked':''}>遮雨棚</label><label class="chk"><input type="checkbox" id="sdrainer" ${v.drainer?'checked':''}>排水器</label>
+  <label class="chk"><input type="checkbox" id="smotor" ${v.motor?'checked':''}>抽水馬達</label><label class="chk"><input type="checkbox" id="splate" ${v.plate?'checked':''}>冷氣孔封板</label>
+  <label class="chk"><input type="checkbox" id="soutlet" ${v.outlet?'checked':''}>更換或加裝插座</label><label class="chk"><input type="checkbox" id="sold" ${v.old?'checked':''}>拆除舊機</label>
   <label>現場備註</label><textarea id="snote">${esc(v.note)}</textarea><h3>現場照片</h3><div class="photos" id="sph"></div><div class="btns"><button class="btn s g" id="saddph">＋ 拍照／選照片</button></div></div>
   <div class="card"><h2>估價結果</h2><div id="sres"></div><button class="btn full" id="sgo">轉成估價單 →</button><button class="btn g full" id="sreset">清空重填</button></div>
   <div class="muted" style="text-align:center">單價可到 ⚙︎ 設定 → 價格表 修改成你自己的行情</div>`;
-  const ids={ping:'sping',cName:'scn',cPhone:'scp',cAddr:'sca',kind:'skind',gas:'sgas',kw:'skw',units:'sunits',pipe:'spipe',gpm:'sgpm',circ:'scirc',holes:'sholes',cover:'scover',floor:'sfloor',note:'snote'};
-  const bools={west:'swest',top:'stop',many:'smany',high:'shigh',rack:'srack',pump:'spump',old:'sold'};
+  const ids={ping:'sping',cName:'scn',cPhone:'scp',cAddr:'sca',kind:'skind',gas:'sgas',kw:'skw',units:'sunits',pipe:'spipe',gpm:'sgpm',circ:'scirc',cordM:'scord',holes:'sholes',holeType:'shtype',drain:'sdrain',cover:'scover',floors:'sfloors',note:'snote'};
+  const bools={west:'swest',top:'stop',many:'smany',high:'shigh',rack:'srack',rain:'srain',drainer:'sdrainer',motor:'smotor',plate:'splate',outlet:'soutlet',old:'sold'};
   const read=()=>{for(const k in ids)v[k]=$('#'+ids[k]).value;for(const k in bools)v[k]=$('#'+bools[k]).checked};
   const calc=()=>{read();
     const pg=num(v.ping);if(pg){let f=1+(v.west?.15:0)+(v.top?.2:0)+(v.many?.1:0);const kcal=pg*500*f,kw=kcal/860;$('#spingR').innerHTML=`建議約 <b>${Math.round(kcal).toLocaleString()} kcal/h</b><br>≈ <b>${kw.toFixed(1)} kW</b>`}else $('#spingR').textContent='';
     const items=surveyItems(v);const t=items.reduce((s,i)=>s+i.qty*i.price,0);
-    const extra=Math.max(0,num(v.pipe)-P('incl'));const gasG=Math.round(extra*num(v.gpm));
+    const gasG=v.kind==='窗型'?0:Math.round(Math.max(0,num(v.pipe)-P('gasFree'))*num(v.gpm));
     $('#sres').innerHTML=items.map(i=>`<div class="sum"><span>${esc(i.name)} × ${i.qty}</span><span>${money(i.qty*i.price)}</span></div>`).join('')+
-      `<div class="sum big"><span>合計</span><span>${money(t)}</span></div>${gasG?`<div class="muted">每台超出 ${extra} 米，追加冷媒約 ${gasG} 克</div>`:''}`};
+      `<div class="sum big"><span>合計</span><span>${money(t)}</span></div>${gasG?`<div class="muted">每台需追加冷媒約 ${gasG} 克（管長超過 ${P('gasFree')} 米的部分）</div>`:''}`};
   $('#view').oninput=calc;$('#view').onchange=calc;
   if($('#scpick'))$('#scpick').onchange=e=>{const c=DB.customers.find(x=>x.id===e.target.value);if(c){$('#scn').value=c.name;$('#scp').value=c.phone||'';$('#sca').value=c.addr||'';calc()}};
   const drawPh=()=>{$('#sph').innerHTML=v.photos.map((p,i)=>`<img src="${p}" data-pi="${i}">`).join('');document.querySelectorAll('#sph img').forEach(im=>im.onclick=async()=>{if(await askC('刪除這張照片？')){v.photos.splice(+im.dataset.pi,1);drawPh()}})};
@@ -371,13 +409,22 @@ function vSurvey(){
       note:'施工規格：'+spec+(v.note?'\n現場備註：'+v.note:'')+'\n'+DB.settings.terms});SV=null;go('quotes');editQuote(q,true)};
   calc();
 }
-function surveyItems(v){const u=Math.max(1,Math.round(num(v.units)||1)),it=[];const add=(k,q,name)=>{if(q>0)it.push({name:name||PN(k),qty:q,price:P(k)})};
-  add('base',u,PN('base').replace('（含基本管長）','')+`（含 ${P('incl')} 米銅管）`);
-  const extra=Math.max(0,num(v.pipe)-P('incl'));if(extra)add('pipe',Math.round(extra*u*10)/10,`超出銅管（${extra} 米 × ${u} 台）`);
-  const g=Math.round(extra*num(v.gpm)*u);if(g)add('gas',Math.ceil(g/100),`追加冷媒 ${v.gas}（約 ${g} 克，每 100 克計）`);
-  if(v.high)add('high',u);if(v.rack)add('rack',u);if(v.pump)add('pump',u);
-  if(num(v.circ)>0){add('circB',1);add('circM',num(v.circ),`電源配線（${num(v.circ)} 米）`)}
-  if(v.old)add('old',u);add('hole',Math.round(num(v.holes)));add('cover',num(v.cover),`裝飾管（${num(v.cover)} 米）`);return it}
+function tierKey(kind,kw){const w=kind==='窗型';if(kind==='吊隱式')return'hide';const k=num(kw);
+  if(!k)return w?'w2':'s2';const T=w?[[2.9,'w1'],[4.5,'w2'],[6.4,'w3'],[9.2,'w4'],[1e9,'w5']]:[[2.9,'s1'],[4.5,'s2'],[6.4,'s3'],[9.2,'s4'],[11.5,'s5'],[1e9,'s6']];return T.find(t=>k<=t[0])[1]}
+function surveyItems(v){const u=Math.max(1,Math.round(num(v.units)||1)),it=[],win=v.kind==='窗型';const add=(k,q,name)=>{if(q>0)it.push({name:name||PN(k),qty:q,price:P(k)})};
+  const bk=tierKey(v.kind,v.kw);
+  add(bk,u,win?PN(bk):`${PN(bk)}（含 ${P('incl')} 米銅管）${num(v.kw)||bk==='hide'?'':'（未填 kW，暫以此級距計）'}`);
+  if(!win){const extra=Math.max(0,num(v.pipe)-P('incl'));const pk=num(v.kw)>4.5?'pipe4':'pipe3';
+    if(extra)add(pk,Math.round(extra*u*10)/10,`${PN(pk).replace('（每米）','')}（超出 ${extra} 米 × ${u} 台）`);
+    const g=Math.round(Math.max(0,num(v.pipe)-P('gasFree'))*num(v.gpm));if(g)add('gasT',u,`追加冷媒 ${v.gas}（每台約 ${g} 克）`)}
+  if(v.high)add('high',u);if(v.rack)add('rack',u);if(v.rain)add('rain',u);if(v.drainer)add('drainer',u);if(v.motor)add('motor',u);
+  if(num(v.circ)>0)add('circB',1,`${PN('circB').replace('（每組）','')}（配線約 ${num(v.circ)} 米）`);
+  add('circM',num(v.cordM),`電源線延長（${num(v.cordM)} 米）`);if(v.outlet)add('outlet',1);
+  add('drainM',num(v.drain),`排水管延長（${num(v.drain)} 米）`);
+  add(v.holeType==='RC 牆'?'holeRC':'hole',Math.round(num(v.holes)));if(v.plate)add('plate',u);
+  add('cover',num(v.cover),`裝飾管／管槽（${num(v.cover)} 米）`);
+  add('floor',Math.round(num(v.floors))*u,`無電梯搬運（${Math.round(num(v.floors))} 層 × ${u} 台）`);
+  if(v.old)add(win?'oldW':'old',u);return it}
 
 /* ========== 保養提醒 ========== */
 function unitNext(u){const base=u.last||u.install;if(!base)return'';return addMonths(base,u.months||DB.settings.careMonths)}
@@ -537,16 +584,18 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   <label>匯款／付款資訊（請款單會顯示）</label><textarea data-s="bank" placeholder="例：中華郵政 (700) 帳號…  也可寫 LINE Pay、街口">${esc(s.bank)}</textarea>
   <label>預設條款</label><textarea data-s="terms">${esc(s.terms)}</textarea>
   <div class="row"><div>${f('prefixE','估價單號開頭')}</div><div>${f('prefixI','請款單號開頭')}</div><div>${f('tax','預設稅率 %','number')}</div></div></div>
-  <div class="card"><h2>價格表</h2><div class="muted">勘查估價和常用項目都用這裡的價格。預設值只是範例，請改成你的行情。</div>
-  ${DB.prices.map((p,i)=>`<div class="row" style="margin-top:6px"><div style="flex:2;font-size:14px">${esc(p.n)}</div><div><input data-p="${i}" type="number" inputmode="decimal" value="${esc(p.p)}"></div></div>`).join('')}</div>
+  <div class="card"><h2>價格表</h2><div class="muted">預設是 2026 年行情建議價（2026-11 整理自 PRO360 價目統計、冷氣行公開價目）。各地差異大，請改成你自己的價錢。</div>
+  <button class="btn s g" id="pReset" style="margin-top:8px">全部套用 2026 行情建議價</button>
+  ${priceGroups().map(([g,list])=>`<h3>${esc(g)}</h3>`+list.map(p=>{const i=DB.prices.indexOf(p);const d=PRICE_DEF.find(x=>x.k===p.k);return`<div class="row" style="margin-top:6px"><div style="flex:2;font-size:14px">${esc(p.n)}<div class="muted" style="font-size:12px">${esc(d&&d.r||'')}${d&&num(p.p)!==d.p?' · 建議 '+d.p.toLocaleString():''}</div></div><div><input data-p="${i}" type="number" inputmode="decimal" value="${esc(p.p)}"></div></div>`}).join('')).join('')}</div>
   <div class="card"><h2>保養提醒</h2>${f('careMonths','預設保養週期（月）','number')}<label>LINE 提醒訊息範本</label><textarea data-s="careMsg" style="min-height:110px">${esc(s.careMsg)}</textarea>
   <div class="muted">可用：{客戶} {公司} {師傅} {位置} {上次} {電話}</div></div>
   <div class="card"><h2>AI（故障碼、聲音診斷）</h2>${f('geminiKey','Gemini API 金鑰','password','AIza…')}${f('model','模型名稱')}
   <div class="muted">到 Google AI Studio 免費申請金鑰。金鑰只存在這支手機裡。</div><button class="btn g s" id="ktest" style="margin-top:8px">測試金鑰</button> <span id="kres" class="muted"></span></div>
   <div class="card"><h2>備份</h2><div class="muted">所有資料只存在這支手機。換手機或清除資料前請先備份。</div>
   <div class="btns"><button class="btn grow" id="bk">匯出備份</button><button class="btn g grow" id="rs">從備份還原</button></div></div>
-  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.0 · 免 Root · 資料不上傳</div>`;
+  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.1 · 免 Root · 資料不上傳</div>`;
   $('#view').oninput=e=>{const t=e.target;if(t.dataset.s!==undefined){s[t.dataset.s]=t.type==='number'?num(t.value):t.value;save()}if(t.dataset.p!==undefined){DB.prices[+t.dataset.p].p=num(t.value);save()}};
+  $('#pReset').onclick=async()=>{if(await askC('把價格表全部改回 2026 行情建議價？你改過的價錢會被覆蓋。')){DB.prices=PRICE_DEF.map(x=>Object.assign({},x));save();toast('已套用行情建議價');vSettings()}};
   $('#ktest').onclick=async()=>{$('#kres').textContent='測試中…';try{const t=await gemini([{text:'只回覆「OK」兩個字'}]);$('#kres').textContent='✓ 可以使用（'+t.slice(0,10)+'）'}catch(e){$('#kres').textContent='✗ '+e.message}};
   $('#bk').onclick=()=>{const j=JSON.stringify(Object.assign({},DB,{settings:Object.assign({},DB.settings,{geminiKey:''})}));shareFile(bytesToB64(new TextEncoder().encode(j)),'application/json','冷氣師傅助手備份-'+ymd()+'.json','備份檔')};
   $('#rs').onclick=()=>{const f=$('#jsonPick');f.value='';f.onchange=()=>{const file=f.files[0];if(!file)return;const rd=new FileReader();rd.onload=async()=>{try{const d=JSON.parse(rd.result);if(!d.settings||!Array.isArray(d.quotes))throw 0;
