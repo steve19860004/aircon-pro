@@ -1,0 +1,13 @@
+{
+  "appId": "tw.local.aircon",
+  "appName": "冷氣師傅助手",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#0b6bcb"
+    }
+  }
+}

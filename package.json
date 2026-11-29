@@ -1,0 +1,20 @@
+{
+  "name": "aircon-pro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "冷氣師傅助手：報價單、勘查估價、保養提醒、故障碼、聲音診斷（免 Root）",
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "^8.0.5",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/local-notifications": "^8.3.1",
+    "@capacitor/share": "^8.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^8.6.3"
+  }
+}
