@@ -98,11 +98,12 @@ function submit(b) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const sh = sheet();
-    // 同一支電話 10 分鐘內重複送出就擋掉
+    // 只擋「同一份表單按了兩次送出」（同一個 sid），不同的單子一律收下
     const rows = sh.getDataRange().getValues();
     const now = new Date();
-    for (let i = rows.length - 1; i > 0 && i > rows.length - 30; i--) {
-      if (String(rows[i][4]) === String(d.phone) && now - new Date(rows[i][1]) < 10 * 60e3) return { ok: true, id: rows[i][0], dup: true };
+    const sid = clean(d.sid, 40);
+    if (sid) for (let i = rows.length - 1; i > 0 && i > rows.length - 50; i--) {
+      if (String(rows[i][9]).indexOf('"sid":"' + sid + '"') >= 0) return { ok: true, id: String(rows[i][0]), status: rows[i][2], dup: true };
     }
     const isWash = d.mode === 'wash' || ((d.svc || []).length && (d.svc || []).every(k => k === 'wash'));
     let slot = null;

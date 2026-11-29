@@ -783,14 +783,18 @@ let RQ=null;
 function nextSlot(o){const want=o.times||[];const map={0:'週日',6:'週六'};for(let i=1;i<=10;i++){const d=new Date();d.setDate(d.getDate()+i);const dow=d.getDay();const lab=map[dow]||'平日';
   const ok=!want.length||want.some(t=>t.startsWith(lab)||t===lab);if(ok){const t=(want.find(t=>t.startsWith(lab))||'').replace(lab,'');return{date:ymd(d),slot:t||'下午'}}}return{date:addDays(ymd(),1),slot:'下午'}}
 function vReq(){const link=formLink();
-  $('#view').innerHTML=`<div class="card"><h2>我的冷氣問題填寫單</h2><div class="muted">把這個連結傳給客戶，客戶點一點就能把狀況說清楚${apiOn()?'、上傳照片、直接選你空著的時段，送出後會自動出現在下面的「收到的需求」':'，填完會用 LINE 傳回給你'}。${DB.settings.company||DB.settings.master?'':'<br><b>先到 ⚙︎ 設定填店名和電話</b>，表單上才會顯示你的名字。'}</div>
+  $('#view').innerHTML=`${apiOn()?`<div class="btns" style="margin:0 0 4px"><button class="btn grow" id="rqsync">⟳ 同步網站新案子</button></div><div class="muted" id="syncinfo" style="margin:0 0 10px">${esc(SYNC_INFO||'同步中…')}</div>`:''}
+  <div class="card"><h2 style="margin-bottom:4px">收到的需求</h2>${reqListHtml()}</div>
+  <div class="card"><h2>傳預約／報價連結給客戶</h2><div class="muted">把這個連結傳給客戶，客戶點一點就能把狀況說清楚${apiOn()?'、上傳照片、直接選你空著的時段，送出後會自動出現在上面的「收到的需求」':'，填完會用 LINE 傳回給你'}。${DB.settings.company||DB.settings.master?'':'<br><b>先到 ⚙︎ 設定填店名和電話</b>，表單上才會顯示你的名字。'}</div>
    <div class="btns"><button class="btn ok grow" id="fsend">用 LINE 傳給客戶</button><button class="btn g" id="fcopy">複製連結</button><button class="btn g" id="fopen">預覽</button></div></div>
-  ${apiOn()?`<div class="btns" style="margin:0 0 4px"><button class="btn grow" id="rqsync">⟳ 同步網站新案子</button></div><div class="muted" id="syncinfo" style="margin:0 0 10px">${esc(SYNC_INFO||'同步中…')}</div>`:''}
-  <div class="card"><h2>${apiOn()?'貼上用 LINE 傳來的填寫單':'分析客戶傳來的填寫單'}</h2><div class="muted">在 LINE 長按客戶傳來的填寫單 → 複製，貼到下面。</div>
+  ${apiOn()?'<details class="card"><summary style="font-weight:700">舊版：貼上用 LINE 傳來的填寫單</summary>':'<div class="card"><h2>分析客戶傳來的填寫單</h2>'}<div class="muted">在 LINE 長按客戶傳來的填寫單 → 複製，貼到下面。</div>
    <textarea id="rqtext" placeholder="貼上客戶傳來的【冷氣問題填寫單】" style="margin-top:8px"></textarea>
-   <div class="btns"><button class="btn g" id="rqpaste">從剪貼簿貼上</button><button class="btn grow" id="rqgo">分析並產生回覆</button></div></div>
-  <div class="card"><h2 style="margin-bottom:4px">收到的需求</h2>${DB.reqs.slice().reverse().map(q=>`<div class="item" data-qid="${q.id}"><div class="grow"><div class="t">${esc(q.o.name||'客戶')} · ${esc((q.o.svc||[]).map(k=>SVCN[k]).join('、'))}</div><div class="muted">${esc(q.got)} ${esc(q.o.addr||'')}${q.slot&&q.slot.fromCustomer?' · 預約 '+esc(q.slot.date.slice(5))+' '+esc(q.slot.slot):''}${q.remote?' · 網站':''}</div></div><span class="tag ${q.status==='已回覆'?'ok':q.status==='已成交'?'pri':'warn'}">${esc(q.status)}</span>${q.rstatus?`<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':q.rstatus==='已取消'?'bad':q.rstatus==='待報價'||q.rstatus==='待約時間'?'warn':'pri'}" style="margin-left:4px">${esc(q.rstatus)}</span>`:''}</div>`).join('')||'<div class="empty">還沒有。客戶填好傳來後，貼上分析就會出現在這裡。</div>'}</div>`;
-  $('#fsend').onclick=()=>lineShare(`您好，我是${DB.settings.company||''}${DB.settings.master||''}。麻煩您點下面連結，選一選冷氣的狀況（大約 1 分鐘），填完按送出傳給我，我看了馬上回覆報價和可以過去的時間，謝謝！\n${link}`);
+   <div class="btns"><button class="btn g" id="rqpaste">從剪貼簿貼上</button><button class="btn grow" id="rqgo">分析並產生回覆</button></div>${apiOn()?'</details>':'</div>'}`;
+  bindReq(link);
+}
+function reqListHtml(){return`${DB.reqs.slice().reverse().map(q=>`<div class="item" data-qid="${q.id}"><div class="grow"><div class="t">${esc(q.o.name||'客戶')} · ${esc((q.o.svc||[]).map(k=>SVCN[k]).join('、'))}</div><div class="muted">${esc(q.got)} ${esc(q.o.addr||'')}${q.slot&&q.slot.fromCustomer?' · 預約 '+esc(q.slot.date.slice(5))+' '+esc(q.slot.slot):''}${q.remote?' · 網站':''}</div></div><span class="tag ${q.status==='已回覆'?'ok':q.status==='已成交'?'pri':'warn'}">${esc(q.status)}</span>${q.rstatus?`<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':q.rstatus==='已取消'?'bad':q.rstatus==='待報價'||q.rstatus==='待約時間'?'warn':'pri'}" style="margin-left:4px">${esc(q.rstatus)}</span>`:''}</div>`).join('')||(apiOn()?'<div class="empty">還沒有。客戶在網站送出後，會自動出現在這裡。</div>':'<div class="empty">還沒有。客戶填好傳來後，貼上分析就會出現在這裡。</div>')}`}
+function bindReq(link){
+  $('#fsend').onclick=()=>lineShare(`您好，我是${DB.settings.company||''}${DB.settings.master||''}。${apiOn()?'冷氣清洗可以點下面連結直接看價格、選時間預約；冷氣有問題或要安裝，也可以點一點說明狀況、拍照傳給我，我看完馬上回覆報價和時間，謝謝！':'麻煩您點下面連結，選一選冷氣的狀況（大約 1 分鐘），填完按送出傳給我，我看了馬上回覆報價和可以過去的時間，謝謝！'}\n${link}`);
   $('#fcopy').onclick=async()=>{try{await navigator.clipboard.writeText(link);toast('已複製連結')}catch(e){$('#rqtext').value=link;toast('無法自動複製，連結已放在下方框框')}};
   $('#fopen').onclick=()=>openExt(link);
   $('#rqpaste').onclick=async()=>{try{const t=await navigator.clipboard.readText();if(t){$('#rqtext').value=t;toast('已貼上')}else toast('剪貼簿是空的')}catch(e){toast('請在框框裡長按 → 貼上')}};
