@@ -143,6 +143,7 @@ const PRICE_DEF=[
  {g:'拆機移機',k:'moveW',n:'窗型移機（原地）',p:2000,r:'行情約 1,600–2,500'},
  {g:'清洗維修',k:'wash',n:'分離式清洗（掛洗，每台）',p:2000,r:'行情約 1,800–2,500'},
  {g:'清洗維修',k:'washD',n:'分離式清洗（拆洗，每台）',p:3500,r:'行情約 2,500–4,500'},
+ {g:'清洗維修',k:'washW',n:'窗型清洗（每台）',p:2500,r:'依現場自訂'},
  {g:'清洗維修',k:'washO',n:'室外機清洗（每台）',p:800,r:'行情約 300–1,500'},
  {g:'清洗維修',k:'check',n:'到府檢測費（不維修時）',p:600,r:'行情約 500–800'},
  {g:'清洗維修',k:'capRep',n:'啟動電容更換',p:1800,r:'依零件自訂'},
@@ -745,7 +746,7 @@ function analyze(o){const d=o.d||{},n=unitsN(o),R={causes:[],checks:[],items:[],
     R.checks.push('量絕緣電阻與運轉電流','檢查無熔絲開關容量與線徑');R.hours.push(1)}
   if(svc.includes('code')){const hit=allCodes().filter(c=>o.code&&String(o.code).toUpperCase().includes(c.c.toUpperCase())&&(!o.brand||o.brand.includes(c.b)||c.b.includes(o.brand)));
     if(hit.length)hit.slice(0,3).forEach(c=>R.causes.push(`${c.b} ${c.c}：${c.d}`));else R.causes.push('代碼「'+(o.code||'未填')+'」：內建資料沒有，可按下方「AI 判讀」查');R.hours.push(1)}
-  if(svc.includes('wash')){item(dirty||old?'washD':'wash',n,true);if(!(dirty||old))item('washD',n,false);item('washO',n,false);R.hours.push(1.2*n)}
+  if(svc.includes('wash')){if(o.kind&&o.kind.includes('窗型'))item('washW',n,true);else{item(dirty||old?'washD':'wash',n,true);if(!(dirty||old))item('washD',n,false);item('washO',n,false)}R.hours.push(1.2*n)}
   if(svc.includes('install')){const it=d.instType||'';const kw=num(o.ping)?num(o.ping)*500/860:0;
     if(has(it,'移機')){item('move',n,true)}else{const bk=tierKey(o.kind&&o.kind.includes('窗型')?'窗型':o.kind&&o.kind.includes('吊隱')?'吊隱式':'分離式壁掛',kw);item(bk,n,true,PN(bk)+(kw?'':'（坪數未填，暫估）'))}
     if(has(it,'換新機（要拆舊機）'))item(o.kind&&o.kind.includes('窗型')?'oldW':'old',n,true);
