@@ -40,9 +40,11 @@ jobs:
 
       - name: Version
         run: |
+          V=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").${{ github.run_number }}
+          echo "APP_VER=$V" >> $GITHUB_ENV
           G=android/app/build.gradle
           sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" $G
-          sed -i "s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/" $G
+          sed -i "s/versionName \"1.0\"/versionName \"$V\"/" $G
           grep -n "version" $G
 
       - name: App icon
@@ -69,6 +71,6 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: 冷氣師傅助手 v1.0.${{ github.run_number }}
+          tag_name: v${{ env.APP_VER }}
+          name: 冷氣師傅助手 v${{ env.APP_VER }}
           files: aircon-pro.apk

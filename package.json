@@ -1,6 +1,6 @@
 {
   "name": "aircon-pro",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "冷氣師傅助手：報價單、勘查估價、保養提醒、故障碼、聲音診斷（免 Root）",
   "license": "GPL-3.0-or-later",
