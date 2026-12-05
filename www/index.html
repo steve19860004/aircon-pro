@@ -151,9 +151,10 @@ const PRICE_DEF=[
  {g:'清洗維修',k:'leakFix',n:'冷媒洩漏檢修（抓漏）',p:2500,r:'依現場自訂'}];
 /* v1 舊預設值：使用者沒改過的就自動換成新行情 */
 const OLD_V1={incl:4,gpm:20,high:1500,rack:1500,circB:1500,circM:150,old:1000,hole:800,cover:150,wash:2500,check:800};
+const GEMINI_DEF='gemini-3.5-flash-lite';
 function defaults(){return{
   settings:{company:'',master:'',phone:'',line:'',address:'',taxId:'',bank:'',terms:'本報價有效期限 30 天。\n安裝後保固 1 年（人為損壞除外）。',
-    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',model:'gemini-2.5-flash',careMonths:12,inboxSms:false,inboxLine:false,inboxFolder:null,inboxAutoRec:true,inboxHour:19,inboxAiCap:3,autoCal:true,calId:'',calName:'',
+    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',model:GEMINI_DEF,careMonths:12,inboxSms:false,inboxLine:false,inboxFolder:null,inboxAutoRec:true,inboxHour:19,inboxAiCap:3,autoCal:true,calId:'',calName:'',
     careMsg:'{客戶}您好，我是{公司}{師傅}。您{位置}的冷氣上次保養是 {上次}，已經快一年了，建議清洗保養，維持冷房效能和空氣品質。需要預約請直接回覆我，謝謝！'},
   prices:PRICE_DEF.map(x=>Object.assign({},x)),
   priceVer:PRICE_VER,quotes:[],customers:[],codes:[],reports:[],reqs:[]};}
@@ -206,15 +207,28 @@ function askBox(msg,val){return new Promise(res=>{const d=document.createElement
   document.body.appendChild(d);d.onclick=e=>{const a=e.target.dataset&&e.target.dataset.a;if(a===undefined&&e.target!==d)return;const v=d.querySelector('#askv');d.remove();res(a==='1'?(v?v.value:true):(v?null:false))}})}
 const askC=m=>askBox(m);const askP=(m,v)=>askBox(m,v);
 /* ========== Gemini ========== */
-async function gemini(parts,cfg){
+/* 預設用基本款 Flash-Lite（免費額度最多）；模型下架或沒額度時，自動從帳號能用的模型裡換一個 */
+const GEMINI_OLD=['gemini-2.5-flash','gemini-2.5-flash-lite','gemini-2.0-flash'];
+const GEMINI_PREF=['flash-lite-latest','3.5-flash-lite','3.1-flash-lite','flash-latest','3.8-flash','3.6-flash','flash-lite','flash'];
+async function pickGeminiModel(k,bad){const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key='+encodeURIComponent(k));
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error((j.error&&j.error.message)||('HTTP '+r.status));
+  const L=(j.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes('generateContent')).map(x=>String(x.name).replace(/^models\//,'')).filter(n=>/^gemini-/.test(n)&&!/pro|image|tts|live|embedding|preview|exp/.test(n)&&n!==bad);
+  for(const p of GEMINI_PREF){const hit=L.find(n=>n.endsWith(p)||n.includes(p+'-0')||n===('gemini-'+p));if(hit)return hit}
+  return L[0]||''}
+async function gemini(parts,cfg,retried){
   const k=(DB.settings.geminiKey||'').trim();
   if(!k)throw new Error('尚未設定 Gemini API 金鑰（右上角 ⚙︎ 設定）');
-  const m=(DB.settings.model||'gemini-2.5-flash').trim();
+  let m=(DB.settings.model||'').trim();if(!m||GEMINI_OLD.includes(m)){m=GEMINI_DEF;DB.settings.model=m;save()}
   const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(m)+':generateContent?key='+encodeURIComponent(k),
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({contents:[{role:'user',parts}]},cfg?{generationConfig:cfg}:{}))});
-  const j=await r.json().catch(()=>({}));
+  const j=await r.json().catch(()=>({}));const msg=(j.error&&j.error.message)||'';
+  // 模型找不到、沒權限、或免費方案額度是 0（limit: 0）→ 換成帳號能用的模型再試一次
+  if(!retried&&(r.status===404||r.status===403||(r.status===429&&/limit:\s*0\b/.test(msg))||/not found|not supported|deprecated/i.test(msg))){
+    let nm='';try{nm=await pickGeminiModel(k,m)}catch(e){}
+    if(nm&&nm!==m){DB.settings.model=nm;save();toast('Gemini 模型「'+m+'」不能用，已自動改用「'+nm+'」');return gemini(parts,cfg,true)}}
   if(r.status===429)throw new Error('AI 免費額度暫時用完了（429），請過幾分鐘再試，或明天再用');
-  if(!r.ok)throw new Error((j.error&&j.error.message)||('HTTP '+r.status));
+  if(r.status===401||/API key not valid/i.test(msg))throw new Error('Gemini 金鑰無效，請到 ⚙︎ 設定重新貼上');
+  if(!r.ok)throw new Error(msg||('HTTP '+r.status));
   const t=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts||[]).map(p=>p.text||'').join('').trim();
   if(!t)throw new Error('AI 沒有回覆內容，請再試一次');
   return cfg?t:t.replace(/\*\*/g,'').replace(/^#+\s*/gm,'');
@@ -1038,11 +1052,11 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   <div class="card"><h2>網站聯動（客戶線上填單、預約）</h2><div class="muted">照「網站後台設定教學」部署好 Google 後台後，把網址和 App 金鑰貼在這裡。客戶在網站送出的單子、照片、預約時段，就會自動出現在「需求單」。</div>
   ${f('apiUrl','後台網址','url','https://script.google.com/macros/s/…/exec')}${f('apiKey','App 金鑰','password')}${f('siteUrl','你的服務網站網址（選填）','url','https://…')}
   <button class="btn g s" id="atest" style="margin-top:8px">測試連線</button> <span id="ares" class="muted"></span></div>
-  <div class="card"><h2>AI（故障碼、聲音診斷）</h2>${f('geminiKey','Gemini API 金鑰','password','AIza…')}${f('model','模型名稱')}
+  <div class="card"><h2>AI（故障碼、聲音診斷、錄音整理）</h2>${f('geminiKey','Gemini API 金鑰','password','AIza…')}${f('model','模型名稱（留空＝預設 '+GEMINI_DEF+'）')}
   <div class="muted">到 Google AI Studio 免費申請金鑰。金鑰只存在這支手機裡。</div><button class="btn g s" id="ktest" style="margin-top:8px">測試金鑰</button> <span id="kres" class="muted"></span></div>
   <div class="card"><h2>備份</h2><div class="muted">所有資料只存在這支手機。換手機或清除資料前請先備份。</div>
   <div class="btns"><button class="btn grow" id="bk">匯出備份</button><button class="btn g grow" id="rs">從備份還原</button></div></div>
-  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.6 · 免 Root · 資料不上傳</div>`;
+  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.7 · 免 Root · 資料不上傳</div>`;
   $('#view').onchange=e=>{const t=e.target;if(t.dataset.sb===undefined)return;s[t.dataset.sb]=t.checked;save();
     if(t.checked&&t.dataset.sb==='inboxSms'&&INB())INB().readSms({since:Date.now(),limit:1}).then(()=>toast('已可以讀簡訊')).catch(err=>{s.inboxSms=false;save();t.checked=false;toast('沒有簡訊權限：'+err.message)})};
   if($('#ibfolder'))$('#ibfolder').onclick=async()=>{try{const r=await INB().pickFolder();s.inboxFolder={uri:r.uri,name:r.name};inb().recSince=0;save();
@@ -1060,7 +1074,7 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   $('#setupGo').onclick=()=>importSetup($('#setupCode').value);
   $('#setupPaste').onclick=async()=>{try{const t=await navigator.clipboard.readText();if(t){$('#setupCode').value=t;importSetup(t)}else toast('剪貼簿是空的')}catch(e){toast('請在框框裡長按 → 貼上，再按匯入')}};
   $('#atest').onclick=async()=>{$('#ares').textContent='測試中…';try{const j=await api('list',{since:Date.now()});$('#ares').textContent=j.ok?'✓ 連線成功':'✗ '+j.error}catch(e){$('#ares').textContent='✗ '+e.message}};
-  $('#ktest').onclick=async()=>{$('#kres').textContent='測試中…';try{const t=await gemini([{text:'只回覆「OK」兩個字'}]);$('#kres').textContent='✓ 可以使用（'+t.slice(0,10)+'）'}catch(e){$('#kres').textContent='✗ '+e.message}};
+  $('#ktest').onclick=async()=>{$('#kres').textContent='測試中…';try{const t=await gemini([{text:'只回覆「OK」兩個字'}]);$('#kres').textContent='✓ 可以使用（模型 '+DB.settings.model+'）'}catch(e){$('#kres').textContent='✗ '+e.message}};
   $('#bk').onclick=()=>{const j=JSON.stringify(Object.assign({},DB,{settings:Object.assign({},DB.settings,{geminiKey:''})}));shareFile(bytesToB64(new TextEncoder().encode(j)),'application/json','冷氣師傅助手備份-'+ymd()+'.json','備份檔')};
   $('#rs').onclick=()=>{const f=$('#jsonPick');f.value='';f.onchange=()=>{const file=f.files[0];if(!file)return;const rd=new FileReader();rd.onload=async()=>{try{const d=JSON.parse(rd.result);if(!d.settings||!Array.isArray(d.quotes))throw 0;
     if(!await askC(`備份內有 ${d.quotes.length} 張單據、${(d.customers||[]).length} 位客戶。還原會覆蓋目前資料，確定？`))return;const key=DB.settings.geminiKey;DB=fromSaved(d);if(!DB.settings.geminiKey)DB.settings.geminiKey=key;save();toast('已還原');vSettings()}catch(e){toast('檔案格式不對')}};rd.readAsText(file)};f.click()};
