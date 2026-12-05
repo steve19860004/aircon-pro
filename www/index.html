@@ -1074,8 +1074,34 @@ function analyze(o){const d=o.d||{},n=unitsN(o),R={causes:[],checks:[],items:[],
   if(svc.includes('other')&&d.other)R.causes.push('客戶描述：'+d.other);
   if(old&&svc.some(k=>['cold','noise','power','leak'].includes(k)))R.causes.push('機器已用 '+o.age+'，零件老化機率較高，維修前可先跟客戶談換機');
   const ck=R.items.find(i=>i.k==='check');if(ck&&R.items.some(i=>i.k!=='check'&&i.on))ck.on=false;
-  const h=R.hours.length?Math.max(...R.hours)+0.5*(R.hours.length-1):1;R.hourText=h<=1?'約 1 小時':h<=2?'約 1～2 小時':h<=4?'約半天':'約一天';return R}
+  const h=R.hours.length?Math.max(...R.hours)+0.5*(R.hours.length-1):1;R.h=h;R.hourText=h<=1?'約 1 小時':h<=2?'約 1～2 小時':h<=4?'約半天':'約一天';return R}
 let RQ=null;
+/* ========== 日曆與導航 ========== */
+function slotHHMM(s){return/^\d\d:\d\d$/.test(s)?s:({'上午':'09:00','下午':'14:00','晚上':'18:30'}[s]||'09:00')}
+function modelText(o){return[o.brand&&o.brand!=='不知道'?o.brand:'',o.model,o.kind].filter(Boolean).join(' ')}
+function calEvent(q,dt,tm,hrs){const o=q.o,m=modelText(o),svc=(o.svc||[]).map(k=>SVCN[k]).join('、');
+  const units=o.units?(String(o.units).includes('台')?o.units:o.units+' 台'):'';
+  const title=`${o.name||'客戶'}${m?'｜'+m:''}${svc?'｜'+svc:''}`;
+  const d=o.d||{},det=Object.values(d).map(v=>Array.isArray(v)?v.join('、'):v).filter(Boolean);
+  const L=[`客戶：${o.name||''}`,`電話：${o.phone||''}`,`地址：${o.addr||''}`,`機型：${[m,units].filter(Boolean).join('，')||'未提供'}`,`需求：${svc}`];
+  if(det.length)L.push('狀況：'+det.join('；'));if(o.code)L.push('代碼：'+o.code);if(o.note)L.push('備註：'+o.note);
+  if(o.addr)L.push('','導航：'+navUrl(o.addr));
+  const start=new Date(dt+'T'+tm+':00+08:00'),end=new Date(start.getTime()+Math.max(1,Math.ceil((hrs||1)*2)/2)*3600e3);
+  return{title,desc:L.join('\n'),loc:o.addr||'',start,end,dur:(end-start)/3600e3}}
+function gcalUrl(e){const f=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d+/,'');
+  return'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent('【預約】'+e.title)+'&dates='+f(e.start)+'/'+f(e.end)+'&location='+encodeURIComponent(e.loc)+'&details='+encodeURIComponent(e.desc)+'&ctz=Asia/Taipei'}
+/* 工時：客戶有講到幾點（報修自動整理的 slot.end）就用它，否則用預估工時 */
+function jobHours(q,dt,tm,A){const s=q.slot;if(s&&s.end&&s.date===dt&&slotHHMM(s.slot)===tm){const[a,b]=[tm,s.end].map(x=>x.split(':').map(Number));const h=(b[0]*60+b[1]-a[0]*60-a[1])/60;if(h>0)return h}return A.h}
+/* 送到網站後台排進日曆；撞期時讓師傅選：改到建議空檔、照排、或取消 */
+async function bookCal(q,dt,tm,hrs,force){const e=calEvent(q,dt,tm,hrs);
+  const j=q.remote?await api('book',{id:q.rid,date:dt,time:tm,dur:e.dur,force:!!force},true)
+    :await api('add',{date:dt,time:tm,dur:e.dur,title:e.title,desc:e.desc,loc:e.loc,force:!!force},true);
+  if(j.ok)return{ok:true,date:dt,time:tm};
+  if(!j.conflict)throw new Error(j.error||'排程失敗');
+  const c=j.conflict.map(x=>`「${x.title}」${x.start}–${x.end}`).join('、');
+  if(j.next&&await askC(`跟 ${c} 撞期（含前後 ${j.buffer||30} 分鐘交通）。改排到 ${j.next.date} ${j.next.time}？`))return bookCal(q,j.next.date,j.next.time,hrs,true);
+  if(await askC(`還是要照原本的 ${dt} ${tm} 排進去？`))return bookCal(q,dt,tm,hrs,true);
+  return{ok:false}}
 function nextSlot(o){const want=o.times||[];const map={0:'週日',6:'週六'};for(let i=1;i<=10;i++){const d=new Date();d.setDate(d.getDate()+i);const dow=d.getDay();const lab=map[dow]||'平日';
   const ok=!want.length||want.some(t=>t.startsWith(lab)||t===lab);if(ok){const t=(want.find(t=>t.startsWith(lab))||'').replace(lab,'');return{date:ymd(d),slot:t||'下午'}}}return{date:addDays(ymd(),1),slot:'下午'}}
 function vReq(){const link=formLink();
@@ -1122,7 +1148,7 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.it
   <div class="card"><h3 style="margin-top:0">報價項目（勾選要放進回覆的）</h3><div id="qqitems"></div><div id="qqsum" class="sum big"></div>
    <div class="muted">單價來自你的價格表，可以到報價單裡再改。</div></div>
   <div class="card"><h3 style="margin-top:0">${q.slot&&q.slot.fromCustomer?'客戶選的時間（可以改）':'可以過去的時間'}</h3><div class="row"><div><label style="margin-top:0">日期</label><input type="date" id="qqdate" value="${esc(slot.date)}"></div><div><label style="margin-top:0">時段</label>${q.remote?`<input type="time" id="qqslot" value="${esc(/^\d\d:\d\d$/.test(slot.slot)?slot.slot:'09:00')}" step="1800">`:`<select id="qqslot">${[...new Set(['上午','下午','晚上'].concat(/^\d/.test(slot.slot)?[slot.slot]:[]))].map(t=>`<option ${slot.slot===t?'selected':''}>${t}</option>`).join('')}</select>`}</div></div>
-   <div class="muted">預估工時 ${A.hourText}</div>${q.remote&&!['已確認','已預約','已取消'].includes(q.rstatus)?'<button class="btn ok full" id="qqbook">排進 Google 日曆並確認</button><div class="muted">跟客戶談好時間後再按，日曆會加上這筆預約（綠色）。</div>':''}</div>
+   <div class="muted">預估工時 ${A.hourText}</div>${q.remote&&!['已確認','已預約','已取消'].includes(q.rstatus)?'<button class="btn ok full" id="qqbook">排進 Google 日曆並確認</button><div class="muted">跟客戶談好時間後再按，日曆會加上這筆預約（綠色），附導航連結；撞期會先問你。</div>':''}${!q.remote?`<button class="btn ok full" id="qqcal">${q.cal?'已排 '+esc(q.cal)+'，再排一次':'排進 Google 日曆'}</button><div class="muted">${apiOn()?'直接加到你的 Google 日曆（綠色），附導航連結；撞期會先問你。':'會打開 Google 日曆，確認後按「儲存」。設定網站後台後可以一鍵直接排、自動檢查撞期。'}</div>`:''}</div>
   <div class="card"><h3 style="margin-top:0">回覆內容（可以改）</h3><textarea id="qqmsg" style="min-height:190px"></textarea>
    <div class="btns">${o.phone?'<button class="btn ok grow" id="qqsms">傳簡訊回覆</button>':''}<button class="btn g grow" id="qqline">用 LINE 回覆</button><button class="btn g" id="qqcopy">複製</button></div></div>
   <div class="btns"><button class="btn g grow" id="qqquote">轉成估價單</button><button class="btn g grow" id="qqcust">存進客戶名單</button>${o.phone?`<button class="btn g" id="qqtel">撥電話</button>`:''}${o.addr?`<button class="btn g" id="qqnav">導航</button>`:''}</div>
@@ -1148,15 +1174,19 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.it
   const setR=async st=>{try{const j=await api('status',{id:q.rid,status:st},true);if(!j.ok)throw new Error(j.error);q.rstatus=st;save();toast(st==='已確認'?'已確認，日曆上的預約改成綠色':'已取消，日曆上的預約已刪除');openReq(q)}catch(e){toast('更新失敗：'+e.message)}};
   if($('#qqok'))$('#qqok').onclick=()=>setR('已確認');
   if($('#qqbook'))$('#qqbook').onclick=async()=>{const dt=$('#qqdate').value,tm=$('#qqslot').value;if(!dt||!tm)return toast('請先選日期和時間');
-    if(!await askC(`把 ${o.name||'客戶'} 排在 ${dt} ${tm}？`))return;try{const j=await api('book',{id:q.rid,date:dt,time:tm},true);if(!j.ok)throw new Error(j.error);
-      q.rstatus='已確認';q.slot={date:dt,slot:tm,fromCustomer:true};save();toast('已排進 Google 日曆');openReq(q)}catch(e){toast('排程失敗：'+e.message)}};
+    if(!await askC(`把 ${o.name||'客戶'} 排在 ${dt} ${tm}？`))return;try{const r=await bookCal(q,dt,tm,jobHours(q,dt,tm,A));if(!r.ok)return;
+      q.rstatus='已確認';q.slot={date:r.date,slot:r.time,fromCustomer:true};save();toast('已排進 Google 日曆');openReq(q)}catch(e){toast('排程失敗：'+e.message)}};
+  if($('#qqcal'))$('#qqcal').onclick=async()=>{const dt=$('#qqdate').value,tm=slotHHMM($('#qqslot').value);if(!dt)return toast('請先選日期');
+    if(!apiOn()){openExt(gcalUrl(calEvent(q,dt,tm,jobHours(q,dt,tm,A))));q.cal=dt+' '+tm;if(!DB.reqs.includes(q))DB.reqs.push(q);save();openReq(q);return}
+    if(!await askC(`把 ${o.name||'客戶'} 排在 ${dt} ${tm}？`))return;try{const r=await bookCal(q,dt,tm,jobHours(q,dt,tm,A));if(!r.ok)return;
+      q.cal=r.date+' '+r.time;q.slot={date:r.date,slot:r.time};if(!DB.reqs.includes(q))DB.reqs.push(q);save();toast('已排進 Google 日曆');openReq(q)}catch(e){toast('排程失敗：'+e.message)}};
+  if($('#qqnav'))$('#qqnav').onclick=()=>{const u=navUrl(o.addr);if(isNative())location.href=u;else window.open(u,'_blank')};/* App 內交給 Android 開 Google 地圖 App */
   if($('#qqcancel'))$('#qqcancel').onclick=async()=>{if(await askC('取消這筆預約？Google 日曆上的預約會一起刪掉。'))setR('已取消')};
   if($('#qqph')){const box=$('#qqph');q.photos.forEach(async(id,i)=>{try{if(!PHOTO_CACHE[id]){const j=await api('photo',{id});if(!j.ok)throw 0;PHOTO_CACHE[id]=j.data}
     const el=box.children[i];if(!el)return;const im=document.createElement('img');im.src=PHOTO_CACHE[id];im.onclick=()=>openPhoto(PHOTO_CACHE[id]);box.replaceChild(im,el)}catch(e){const el=box.children[i];if(el)el.textContent='載入失敗'}})}
   $('#qqline').onclick=()=>{q.status=q.status==='已成交'?q.status:'已回覆';q.reply=$('#qqmsg').value;if(!DB.reqs.includes(q))DB.reqs.push(q);save();lineShare($('#qqmsg').value)};
   $('#qqcopy').onclick=async()=>{try{await navigator.clipboard.writeText($('#qqmsg').value);toast('已複製')}catch(e){toast('請長按文字框複製')}};
   if($('#qqtel'))$('#qqtel').onclick=()=>{location.href='tel:'+o.phone};
-  if($('#qqnav'))$('#qqnav').onclick=()=>openExt(navUrl(o.addr));
   $('#qqquote').onclick=()=>{q.status='已成交';save();const items=A.items.filter(i=>sel.has(i.k)).map(i=>({name:i.name,qty:i.qty,price:i.price}));
     const qq=newQuote({type:'E',cName:o.name||'',cPhone:o.phone||'',cAddr:o.addr||'',items,note:'客戶反映：'+(o.svc||[]).map(k=>SVCN[k]).join('、')+'\n預約：'+$('#qqdate').value+' '+$('#qqslot').value+'\n'+DB.settings.terms});closeSheet();go('quotes');editQuote(qq,true)};
   $('#qqcust').onclick=()=>{if(!o.name)return toast('這筆沒有客戶姓名');let c=DB.customers.find(x=>x.name===o.name&&(x.phone||'')===(o.phone||''));

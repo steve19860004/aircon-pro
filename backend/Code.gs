@@ -13,6 +13,8 @@ const SLOT_STARTS = ['09:00', '11:00', '13:00', '15:00'];
 const SLOT_HOURS = 2;                         // 每個時段幾小時
 const DAYS_AHEAD = 14;                        // 開放幾天內的預約
 const MIN_HOURS_BEFORE = 12;                  // 至少提前幾小時才能訂
+const TRAVEL_MIN = 30;                        // App 排程時，前後各留幾分鐘交通時間（檢查撞期用）
+const DAY_START = '09:00', DAY_END = '18:00'; // 撞期時自動找空檔的範圍
 // ================================
 
 const TZ = 'Asia/Taipei';
@@ -35,7 +37,8 @@ function doPost(e) {
   let body = {};
   try { body = JSON.parse(e.postData.contents || '{}'); } catch (err) { return json({ ok: false, error: '資料格式錯誤' }); }
   try {
-    if (body.action === 'book') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(book(body.id, body.date, body.time)); }
+    if (body.action === 'book') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(book(body.id, body.date, body.time, body.dur, body.force)); }
+    if (body.action === 'add') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(addEvent(body)); }
     if (body.action === 'status') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(setStatus(body.id, body.status)); }
     return json(submit(body));
   } catch (err) { return json({ ok: false, error: String(err && err.message || err) }); }
@@ -128,7 +131,7 @@ function submit(b) {
     let evId = '';
     if (slot) {
       const [a, z] = slotRange(slot.date, slot.time);
-      const title = (washOnly ? '【預約】' : '【待確認】') + clean(d.name, 20) + ' ' + svcText;
+      const title = (washOnly ? '【預約】' : '【待確認】') + clean(d.name, 20) + modelPart(d) + ' ' + svcText;
       const desc = summary + '\n\n照片：\n' + photoIds.map(x => 'https://drive.google.com/file/d/' + x + '/view').join('\n');
       const ev = CalendarApp.getDefaultCalendar().createEvent(title, a, z, { description: desc, location: clean(d.addr, 120) });
       ev.setColor(washOnly ? CalendarApp.EventColor.GREEN : CalendarApp.EventColor.YELLOW);
@@ -154,6 +157,7 @@ function textSummary(d, slot, nph) {
   const L = [];
   L.push('稱呼：' + clean(d.name, 30) + '　電話：' + clean(d.phone, 20));
   if (d.addr) L.push('地址：' + clean(d.addr, 120));
+  if (d.addr) L.push('導航：' + navUrl(d.addr));
   L.push('需求：' + (d.svc || []).map(k => SVCN[k] || k).join('、'));
   if (d.wc) { if (d.wc.split) L.push('分離式 ' + d.wc.split + ' 台：' + (d.wc.method || '請師傅建議') + (d.wc.access ? '（室外機：' + String(d.wc.access).split('（')[0] + '）' : '')); if (d.wc.window) L.push('窗型 ' + d.wc.window + ' 台'); if (d.est) L.push('預估費用：' + clean(d.est, 30)); }
   else L.push('機型：' + [d.kind, d.brand, d.units && (String(d.units).indexOf('台') >= 0 ? d.units : d.units + ' 台'), d.age && '用了 ' + d.age, d.wash && '上次清洗 ' + d.wash].filter(Boolean).join('／'));
@@ -203,7 +207,37 @@ function setStatus(id, status) {
   return { ok: false, error: '找不到這筆' };
 }
 
-function book(id, date, time) {
+// ---------- App 排程：撞期檢查 ----------
+function navUrl(addr) { return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(clean(addr, 120)); }
+function modelPart(d) { const m = [d.brand && d.brand !== '不知道' ? d.brand : '', d.model, d.kind].filter(Boolean).map(x => clean(x, 20)).join(' '); return m ? '｜' + m : ''; }
+function hm(t) { return Utilities.formatDate(t, TZ, 'MM/dd HH:mm'); }
+function durMs(dur) { const h = Number(dur); return (h > 0 && h <= 12 ? h : SLOT_HOURS) * 3600e3; }
+// 回傳跟 [a,z)（前後各加交通時間）重疊的行程；evs 是先抓好的行程，skipId 是這筆自己原本的日曆活動
+function clashes(evs, a, z, skipId) {
+  const buf = TRAVEL_MIN * 60e3, A = a.getTime() - buf, Z = z.getTime() + buf;
+  return evs.filter(ev => ev.getId() !== skipId && !ev.isAllDayEvent() && ev.getStartTime().getTime() < Z && ev.getEndTime().getTime() > A);
+}
+// 從 a 往後每 30 分鐘找第一個空檔（工作時間內、前後留交通時間、避開全天行程），最多找 7 天
+function nextFree(evs, a, ms, skipId) {
+  let t = new Date(Math.ceil(a.getTime() / 1800e3) * 1800e3);
+  for (let i = 0; i < 7 * 48; i++, t = new Date(t.getTime() + 1800e3)) {
+    const ds = Utilities.formatDate(t, TZ, 'yyyy-MM-dd'), tm = Utilities.formatDate(t, TZ, 'HH:mm');
+    const z = new Date(t.getTime() + ms);
+    if (tm < DAY_START || Utilities.formatDate(z, TZ, 'HH:mm') > DAY_END || Utilities.formatDate(z, TZ, 'yyyy-MM-dd') !== ds) continue;
+    if (evs.some(ev => ev.isAllDayEvent() && Utilities.formatDate(ev.getAllDayStartDate(), TZ, 'yyyy-MM-dd') === ds)) continue;
+    if (!clashes(evs, t, z, skipId).length) return { date: ds, time: tm };
+  }
+  return null;
+}
+function conflictReply(cal, a, z, skipId) {
+  const evs = cal.getEvents(new Date(a.getTime() - 864e5), new Date(a.getTime() + 9 * 864e5));
+  const c = clashes(evs, a, z, skipId);
+  if (!c.length) return null;
+  return { ok: false, buffer: TRAVEL_MIN, next: nextFree(evs, z, z - a, skipId),
+    conflict: c.map(ev => ({ title: ev.getTitle(), start: hm(ev.getStartTime()), end: Utilities.formatDate(ev.getEndTime(), TZ, 'HH:mm') })) };
+}
+
+function book(id, date, time, dur, force) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || !/^\d{2}:\d{2}$/.test(String(time))) return { ok: false, error: '日期或時間格式不對' };
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
@@ -211,16 +245,31 @@ function book(id, date, time) {
     for (let i = 1; i < rows.length; i++) {
       if (String(rows[i][0]) !== String(id)) continue;
       const cal = CalendarApp.getDefaultCalendar();
+      const a = new Date(date + 'T' + time + ':00+08:00'), z = new Date(a.getTime() + durMs(dur));
+      if (!force) { const c = conflictReply(cal, a, z, rows[i][11]); if (c) return c; }
       if (rows[i][11]) { const old = cal.getEventById(rows[i][11]); if (old) old.deleteEvent(); }
       let d = {}; try { d = JSON.parse(rows[i][9]); } catch (e) {}
-      const [a, z] = slotRange(date, time);
-      const title = '【已確認】' + clean(d.name, 20) + ' ' + (d.svc || []).map(k => SVCN[k] || k).join('、');
+      const title = '【已確認】' + clean(d.name, 20) + modelPart(d) + ' ' + (d.svc || []).map(k => SVCN[k] || k).join('、');
       const ev = cal.createEvent(title, a, z, { description: textSummary(d, { date, time }, rows[i][8]) + '\n\n照片：\n' + String(rows[i][10] || '').split(',').filter(Boolean).map(x => 'https://drive.google.com/file/d/' + x + '/view').join('\n'), location: clean(d.addr, 120) });
       ev.setColor(CalendarApp.EventColor.GREEN); ev.addPopupReminder(60);
       sh.getRange(i + 1, 3).setValue('已確認'); sh.getRange(i + 1, 8).setValue("'" + date + ' ' + time); sh.getRange(i + 1, 12).setValue(ev.getId());
       return { ok: true };
     }
     return { ok: false, error: '找不到這筆' };
+  } finally { lock.releaseLock(); }
+}
+
+// App 裡不是從網站來的案子（LINE 貼上、電話、錄音解析）直接排進日曆
+function addEvent(b) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date)) || !/^\d{2}:\d{2}$/.test(String(b.time))) return { ok: false, error: '日期或時間格式不對' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const cal = CalendarApp.getDefaultCalendar();
+    const a = new Date(b.date + 'T' + b.time + ':00+08:00'), z = new Date(a.getTime() + durMs(b.dur));
+    if (!b.force) { const c = conflictReply(cal, a, z, ''); if (c) return c; }
+    const ev = cal.createEvent('【預約】' + clean(b.title, 80), a, z, { description: clean(b.desc, 3000), location: clean(b.loc, 120) });
+    ev.setColor(CalendarApp.EventColor.GREEN); ev.addPopupReminder(60);
+    return { ok: true, evId: ev.getId() };
   } finally { lock.releaseLock(); }
 }
 
