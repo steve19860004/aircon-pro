@@ -233,7 +233,7 @@ function conflictReply(cal, a, z, skipId) {
   const evs = cal.getEvents(new Date(a.getTime() - 864e5), new Date(a.getTime() + 9 * 864e5));
   const c = clashes(evs, a, z, skipId);
   if (!c.length) return null;
-  return { ok: false, buffer: TRAVEL_MIN, next: nextFree(evs, z, z - a, skipId),
+  return { ok: false, buffer: TRAVEL_MIN, next: nextFree(evs, a, z - a, skipId),
     conflict: c.map(ev => ({ title: ev.getTitle(), start: hm(ev.getStartTime()), end: Utilities.formatDate(ev.getEndTime(), TZ, 'HH:mm') })) };
 }
 

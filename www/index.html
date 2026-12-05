@@ -153,7 +153,7 @@ const PRICE_DEF=[
 const OLD_V1={incl:4,gpm:20,high:1500,rack:1500,circB:1500,circM:150,old:1000,hole:800,cover:150,wash:2500,check:800};
 function defaults(){return{
   settings:{company:'',master:'',phone:'',line:'',address:'',taxId:'',bank:'',terms:'本報價有效期限 30 天。\n安裝後保固 1 年（人為損壞除外）。',
-    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',model:'gemini-2.5-flash',careMonths:12,
+    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',model:'gemini-2.5-flash',careMonths:12,inboxSms:false,inboxLine:false,inboxFolder:null,inboxAutoRec:false,inboxAiCap:10,autoCal:true,calId:'',calName:'',
     careMsg:'{客戶}您好，我是{公司}{師傅}。您{位置}的冷氣上次保養是 {上次}，已經快一年了，建議清洗保養，維持冷房效能和空氣品質。需要預約請直接回覆我，謝謝！'},
   prices:PRICE_DEF.map(x=>Object.assign({},x)),
   priceVer:PRICE_VER,quotes:[],customers:[],codes:[],reports:[],reqs:[]};}
@@ -161,7 +161,7 @@ function fromSaved(s){try{if(s){const d=defaults();d.settings=Object.assign(d.se
   if(s.prices&&s.prices.length){const m={};s.prices.forEach(p=>m[p.k]=p);const ver=s.priceVer||1;
     d.prices=d.prices.map(p=>{const o=m[p.k];if(!o)return p;if(ver<2&&OLD_V1[p.k]!==undefined&&num(o.p)===OLD_V1[p.k])return p;return Object.assign(p,{p:o.p})})}
   d.priceVer=PRICE_VER;
-  d.quotes=s.quotes||[];d.customers=s.customers||[];d.codes=s.codes||[];d.reports=s.reports||[];d.reqs=s.reqs||[];return d}}catch(e){}return defaults()}
+  d.quotes=s.quotes||[];d.customers=s.customers||[];d.codes=s.codes||[];d.reports=s.reports||[];d.reqs=s.reqs||[];d.inbox=s.inbox||null;return d}}catch(e){}return defaults()}
 function load(){try{return fromSaved(JSON.parse(localStorage.getItem(KEY)||'null'))}catch(e){return defaults()}}
 let DB=load();
 /* 資料存 IndexedDB（照片多也放得下），舊版 localStorage 資料自動搬過來 */
@@ -505,6 +505,102 @@ function bindParse(){
         const r=mergeParse(RepairParser.parse(tr),ai);done(r,tr?'【錄音逐字稿】\n'+tr:'（錄音）'+file.name)}
       catch(e){toast(e.message)}finally{clearInterval(tick);st.textContent=''}};f.click()};
 }
+
+/* ========== 自動收件匣：通話錄音、簡訊、LINE（LINE AI 回覆轉來）→ 需求單 → 自動排進日曆 ========== */
+const INB=()=>plug('Inbox');
+const REPAIR_RE=/冷氣|空調|冷媒|室外機|室內機|壓縮機|不冷|不涼|滴水|漏水|清洗|保養|安裝|移機|拆機|故障|維修|跳電|異音|怪聲|閃燈|錯誤碼|代碼|分離式|窗型|吊隱/;
+const SPAM_RE=/驗證碼|認證碼|OTP|密碼|退訂|優惠|折扣碼|廣告|中獎|帳單|繳費|包裹|物流|取貨/i;
+function looksRepair(text){return REPAIR_RE.test(text||'')&&!SPAM_RE.test(text||'')}
+function inb(){if(!DB.inbox)DB.inbox={seen:{},recs:[],ai:{d:'',n:0}};return DB.inbox}
+function aiLeft(){const I=inb(),cap=Math.max(0,parseInt(DB.settings.inboxAiCap,10)||10);if(I.ai.d!==ymd())I.ai={d:ymd(),n:0};return cap-I.ai.n}
+function fmtTs(t){const d=new Date(t);return ymd(d)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+/* 錄音檔名：CALL_20261204_091709_陳巧貞.m4a、0928088827_20261202_221745.m4a … */
+function recMeta(name){const n=String(name||'').replace(/\.\w+$/,'');let m=n.match(/(\d{8})[_-](\d{6})/);
+  const when=m?new Date(`${m[1].slice(0,4)}-${m[1].slice(4,6)}-${m[1].slice(6,8)}T${m[2].slice(0,2)}:${m[2].slice(2,4)}:00+08:00`):null;
+  const rest=n.replace(/^CALL[_-]?/i,'').replace(/\d{8}[_-]\d{6}/,'').replace(/^[_-]+|[_-]+$/g,'').replace(/[_-]{2,}/g,'_');
+  const phone=(rest.match(/^\+?\d[\d-]{6,}$/)||[])[0]||'';return{when,who:phone?'':rest,phone}}
+function addInboxReq(r,raw,src,sid,extra={}){const I=inb();if(DB.reqs.some(q=>q.sid===sid))return null;
+  const q=parsedToReq(r,raw);q.sid=sid;q.o.src=src;if(!q.o.name&&extra.name)q.o.name=extra.name;if(!q.o.phone&&extra.phone)q.o.phone=extra.phone;
+  DB.reqs.push(q);I.seen[sid]=1;return q}
+/* 自動排程：有日期就排；撞期或缺資料的留給師傅確認（q.calNote 會顯示原因） */
+async function autoSchedule(q){if(!DB.settings.autoCal||q.cal||q.remote)return;
+  if(!q.slot||!q.slot.date){q.calNote='沒有抓到日期，請打開確認時間';return}
+  if(q.slot.date<ymd()){q.calNote='日期已經過了，請確認';return}
+  if(!calReady()){q.calNote='還沒設定日曆（⚙︎ 設定 → 自動排進日曆）';return}
+  const tm=slotHHMM(q.slot.slot);
+  try{const r=await calInsert(calEvent(q,q.slot.date,tm,jobHours(q,q.slot.date,tm,analyze(q.o))),false,q);
+    if(r.ok){q.cal=q.slot.date+' '+tm;q.calNote='';return}
+    q.calNote=r.conflict?`撞期：${r.conflict.map(x=>x.title).join('、')}${r.next?'，建議改 '+r.next.date+' '+r.next.time:''}`:(r.error||'排程失敗')}
+  catch(e){q.calNote='排程失敗：'+e.message}}
+async function scanSms(out){const P=INB();if(!P||!DB.settings.inboxSms)return;const I=inb();
+  const since=I.smsSince||Date.now()-3*864e5;const j=await P.readSms({since,limit:200});let max=since;
+  for(const m of (j.items||[]).slice().reverse()){max=Math.max(max,m.date);const sid='sms:'+m.id;if(I.seen[sid])continue;I.seen[sid]=1;
+    if(!looksRepair(m.body))continue;const r=RepairParser.parse(m.body,new Date(m.date));
+    const q=addInboxReq(r,`【簡訊 ${fmtTs(m.date)} ${m.from}】\n${m.body}`,'簡訊',sid,{phone:m.from});if(q)out.push(q)}
+  I.smsSince=max}
+async function scanLine(out){const P=INB();if(!P||!DB.settings.inboxLine)return;const I=inb();const j=await P.lineMessages();
+  for(const m of (j.items||[]).slice().reverse()){const sid='line:'+m.id;if(I.seen[sid])continue;I.seen[sid]=1;if(!looksRepair(m.text))continue;
+    const r=RepairParser.parse(m.text,new Date(m.time));const q=addInboxReq(r,`【LINE ${fmtTs(m.time)} ${m.sender}】\n${m.text}`,'LINE',sid,{name:m.sender});if(q)out.push(q)}}
+async function scanRecs(){const P=INB(),f=DB.settings.inboxFolder;if(!P||!f||!f.uri)return 0;const I=inb();
+  const since=I.recSince||Date.now()-2*864e5;const j=await P.listFolder({uri:f.uri,since});let n=0,max=since;
+  for(const x of j.items||[]){max=Math.max(max,x.modified);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid])continue;I.seen[sid]='rec';
+    const m=recMeta(x.name);I.recs.push({sid,uri:x.uri,name:x.name,size:x.size,when:m.when?m.when.getTime():x.modified,who:m.who,phone:m.phone,st:'new'});n++}
+  I.recSince=max;I.recs=I.recs.slice(-100);return n}
+/* 一通錄音：Gemini 轉文字＋抓欄位（用 1 次額度），不是報修就標記略過 */
+async function processRec(rec){if(!(DB.settings.geminiKey||'').trim())throw new Error('錄音轉文字要用 Gemini，請先到 ⚙︎ 設定填金鑰');
+  if(aiLeft()<=0)throw new Error('今天的錄音整理次數用完了（⚙︎ 設定可以調上限）');
+  if(rec.size>18*1024*1024){rec.st='skip';rec.note='檔案超過 18MB';return null}
+  rec.st='busy';const a=await INB().readFile({uri:rec.uri});const I=inb();I.ai.n++;
+  const when=new Date(rec.when);const ctx=`（這通電話的時間是 ${fmtTs(rec.when)}，「明天」「下禮拜」等相對日期請以這天為準換算。${rec.who?'通訊錄名稱：'+rec.who+'。':''}${rec.phone?'對方電話：'+rec.phone+'。':''}如果這通電話跟冷氣報修、清洗、安裝都無關，problem 請填「非報修」。）`;
+  const ai=await aiParse(ctx,a);const tr=String(ai.transcript||'').trim();rec.tr=tr;
+  if(/非報修/.test(ai.problem||'')||!looksRepair(tr+' '+(ai.problem||'')+' '+(ai.service_type||''))){rec.st='skip';rec.note='不是報修電話';return null}
+  const r=mergeParse(RepairParser.parse(tr,when),ai);
+  const q=addInboxReq(r,`【通話錄音 ${fmtTs(rec.when)} ${rec.who||rec.phone}】\n${tr}`,'通話錄音',rec.sid,{name:rec.who,phone:rec.phone});
+  rec.st='done';if(q)rec.qid=q.id;return q}
+let SCANNING=false;
+async function scanInbox(manual){if(SCANNING||!INB())return;SCANNING=true;const got=[];const errs=[];
+  try{try{await scanSms(got)}catch(e){errs.push('簡訊：'+e.message)}
+    try{await scanLine(got)}catch(e){errs.push('LINE：'+e.message)}
+    try{await scanRecs()}catch(e){errs.push('錄音：'+e.message)}
+    if(DB.settings.inboxAutoRec){for(const rec of inb().recs.filter(r=>r.st==='new')){if(aiLeft()<=0)break;try{const q=await processRec(rec);if(q)got.push(q)}catch(e){rec.st='new';errs.push('錄音：'+e.message);break}}}
+    for(const q of got)await autoSchedule(q);
+    save();const booked=got.filter(q=>q.cal).length;
+    if(got.length)toast(`收到 ${got.length} 筆新報修${booked?'，已排進日曆 '+booked+' 筆':''}`);else if(manual)toast(errs[0]||'沒有新的報修');
+  }finally{SCANNING=false;if(cur==='req')vReq()}}
+function inboxHtml(){if(!INB())return'';const s=DB.settings,I=inb(),recs=I.recs.filter(r=>r.st==='new'||r.st==='busy').slice().reverse();
+  const on=[s.inboxSms&&'簡訊',s.inboxLine&&'LINE',s.inboxFolder&&s.inboxFolder.uri&&'通話錄音'].filter(Boolean);
+  return`<div class="card"><h2 style="margin-bottom:4px">📥 自動收件匣</h2>
+   <div class="muted">${on.length?'正在看：'+on.join('、')+'。打開這頁會自動檢查，抓到時間就'+(s.autoCal?'直接排進日曆':'等你按排程'):'到 ⚙︎ 設定打開「自動收件匣」，選要看簡訊、LINE、通話錄音哪些。'}</div>
+   <div class="btns"><button class="btn grow" id="ibscan">⟳ 立刻檢查</button></div>
+   ${recs.length?`<h3>新的通話錄音（${recs.length}）</h3><div class="muted">每整理一通用 1 次 Gemini 額度，今天還剩 ${aiLeft()} 次；不是報修的會自動略過。</div>
+   ${recs.slice(0,15).map(r=>`<div class="item"><div class="grow"><div class="t">${esc(r.who||r.phone||r.name)}</div><div class="muted">${esc(fmtTs(r.when))} · ${Math.round(r.size/1024)} KB</div></div>${r.st==='busy'?'<span class="tag pri">整理中…</span>':`<button class="btn s" data-rec="${esc(r.sid)}">整理</button><button class="btn s g" data-recx="${esc(r.sid)}" style="margin-left:4px">略過</button>`}</div>`).join('')}`:''}</div>`}
+function bindInbox(){if(!INB())return;$('#ibscan').onclick=()=>scanInbox(true);
+  document.querySelectorAll('[data-rec]').forEach(b=>b.onclick=async()=>{const rec=inb().recs.find(r=>r.sid===b.dataset.rec);if(!rec)return;b.disabled=true;b.textContent='整理中…';
+    try{const q=await processRec(rec);if(q){await autoSchedule(q);save();toast(q.cal?'已整理並排進日曆 '+q.cal:'已整理成需求單'+(q.calNote?'（'+q.calNote+'）':''));openReq(q)}else{save();toast(rec.note||'不是報修電話，已略過');vReq()}}
+    catch(e){rec.st='new';save();toast(e.message);vReq()}});
+  document.querySelectorAll('[data-recx]').forEach(b=>b.onclick=()=>{const rec=inb().recs.find(r=>r.sid===b.dataset.recx);if(rec){rec.st='skip';save();vReq()}});
+  if(Date.now()-(bindInbox._t||0)>30000){bindInbox._t=Date.now();scanInbox(false)}}
+
+/* ========== 日曆寫入：網站後台 或 手機上的 Google 日曆 ========== */
+const phoneCal=()=>isNative()&&!!INB();
+const calReady=()=>apiOn()||phoneCal();
+async function pickCalId(){if(DB.settings.calId)return DB.settings.calId;const j=await INB().listCalendars();const L=j.items||[];
+  const c=L.find(x=>x.google&&x.primary)||L.find(x=>x.google)||L[0];if(!c)throw new Error('手機上找不到可以寫入的日曆，請先在手機登入 Google 帳號並開啟日曆同步');
+  DB.settings.calId=c.id;DB.settings.calName=c.account||c.name;save();return c.id}
+function localClashes(evs,a,z,buf){return evs.filter(e=>!e.allDay&&e.start<z+buf&&e.end>a-buf)}
+function localNextFree(evs,a,ms,buf){let t=Math.ceil(a/1800e3)*1800e3;const hh=x=>{const d=new Date(x);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+  for(let i=0;i<7*48;i++,t+=1800e3){const z=t+ms,ds=ymd(new Date(t));if(hh(t)<'09:00'||hh(z)>'18:00'||ymd(new Date(z))!==ds)continue;
+    if(evs.some(e=>e.allDay&&ymd(new Date(e.start+12*3600e3))===ds))continue;if(!localClashes(evs,t,z,buf).length)return{date:ds,time:hh(t)}}return null}
+/* 回傳 {ok} 或 {ok:false, conflict:[{title,start,end}], next:{date,time}} */
+async function calInsert(e,force,q){
+  if(q&&q.remote)return api('book',{id:q.rid,date:ymd(e.start),time:e.start.toTimeString().slice(0,5),dur:e.dur,force:!!force},true);
+  if(apiOn())return api('add',{date:ymd(e.start),time:e.start.toTimeString().slice(0,5),dur:e.dur,title:e.title,desc:e.desc,loc:e.loc,force:!!force},true);
+  if(!phoneCal())throw new Error('沒有可以寫入的日曆');
+  const P=INB(),a=e.start.getTime(),z=e.end.getTime(),buf=30*60e3;const calId=await pickCalId();
+  if(!force){const j=await P.findEvents({start:a-864e5,end:a+9*864e5});const evs=j.items||[];const c=localClashes(evs,a,z,buf);
+    if(c.length){const f=x=>{const d=new Date(x);return String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0')+' '+d.toTimeString().slice(0,5)};
+      return{ok:false,buffer:30,conflict:c.map(x=>({title:x.title,start:f(x.start),end:new Date(x.end).toTimeString().slice(0,5)})),next:localNextFree(evs,a,z-a,buf)}}}
+  await P.insertEvent({calendarId:calId,title:'【預約】'+e.title,desc:e.desc,loc:e.loc,start:a,end:z,remind:60});return{ok:true}}
 
 /* ========== 導覽 ========== */
 const TITLES={quotes:'報價單',survey:'現場勘查估價',care:'客戶保養提醒',codes:'故障碼查詢',diag:'聲音診斷',req:'客戶需求單',settings:'設定'};
@@ -896,6 +992,16 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   <div class="card"><h2>價格表</h2><div class="muted">預設是 2026 年行情建議價（2026-11 整理自 PRO360 價目統計、冷氣行公開價目）。各地差異大，請改成你自己的價錢。</div>
   <button class="btn s g" id="pReset" style="margin-top:8px">全部套用 2026 行情建議價</button>
   ${priceGroups().map(([g,list])=>`<h3>${esc(g)}</h3>`+list.map(p=>{const i=DB.prices.indexOf(p);const d=PRICE_DEF.find(x=>x.k===p.k);return`<div class="row" style="margin-top:6px"><div style="flex:2;font-size:14px">${esc(p.n)}<div class="muted" style="font-size:12px">${esc(d&&d.r||'')}${d&&num(p.p)!==d.p?' · 建議 '+d.p.toLocaleString():''}</div></div><div><input data-p="${i}" type="number" inputmode="decimal" value="${esc(p.p)}"></div></div>`}).join('')).join('')}</div>
+  ${INB()?`<div class="card"><h2>📥 自動收件匣與排程</h2><div class="muted">打開「需求單」時自動檢查新的報修，抓到日期就排進 Google 日曆（附導航連結），撞期的會留著讓你確認。資料只在這支手機和你的日曆裡。</div>
+   <label class="chk"><input type="checkbox" data-sb="inboxSms" ${s.inboxSms?'checked':''}>看簡訊（第一次會要「簡訊」權限）</label>
+   <label class="chk"><input type="checkbox" data-sb="inboxLine" ${s.inboxLine?'checked':''}>看 LINE（要在「LINE AI 回覆」打開「轉報修給冷氣師傅助手」）</label>
+   <label>通話錄音資料夾</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder">${s.inboxFolder&&s.inboxFolder.uri?'已選：'+esc(s.inboxFolder.name)+'（重選）':'選擇錄音資料夾'}</button></div>
+   <div class="muted">選手機「錄音機」存通話錄音的資料夾（檔名像 CALL_20261204_091709_陳先生）。小米通常在 MIUI/sound_recorder/call_rec，vivo／iQOO 通常在 Recordings 底下的 Call 或 Record。</div>
+   <label class="chk"><input type="checkbox" data-sb="inboxAutoRec" ${s.inboxAutoRec?'checked':''}>新錄音自動用 AI 整理（不勾就一通一通按）</label>
+   ${f('inboxAiCap','錄音 AI 整理每天最多幾通','number')}
+   <label class="chk"><input type="checkbox" data-sb="autoCal" ${s.autoCal?'checked':''}>抓到日期就自動排進 Google 日曆</label>
+   <div class="muted">${apiOn()?'會寫進網站後台連的 Google 日曆。':'會寫進手機上登入的 Google 日曆'+(s.calName?'（'+esc(s.calName)+'）':'')+'，第一次會要「日曆」權限。'}</div>
+   ${!apiOn()?'<button class="btn g s" id="ibcal" style="margin-top:8px">選擇要寫入的日曆</button> <span id="ibcalres" class="muted"></span>':''}</div>`:''}
   <div class="card"><h2>保養提醒</h2>${f('careMonths','預設保養週期（月）','number')}<label>LINE 提醒訊息範本</label><textarea data-s="careMsg" style="min-height:110px">${esc(s.careMsg)}</textarea>
   <div class="muted">可用：{客戶} {公司} {師傅} {位置} {上次} {電話}</div></div>
   <div class="card"><h2>一鍵匯入設定碼</h2><div class="muted">有人給你「ACSETUP:」開頭的設定碼，貼在這裡就會自動填好網站聯動、店家資料和價格。</div>
@@ -908,7 +1014,14 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   <div class="muted">到 Google AI Studio 免費申請金鑰。金鑰只存在這支手機裡。</div><button class="btn g s" id="ktest" style="margin-top:8px">測試金鑰</button> <span id="kres" class="muted"></span></div>
   <div class="card"><h2>備份</h2><div class="muted">所有資料只存在這支手機。換手機或清除資料前請先備份。</div>
   <div class="btns"><button class="btn grow" id="bk">匯出備份</button><button class="btn g grow" id="rs">從備份還原</button></div></div>
-  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.5 · 免 Root · 資料不上傳</div>`;
+  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.6 · 免 Root · 資料不上傳</div>`;
+  $('#view').onchange=e=>{const t=e.target;if(t.dataset.sb===undefined)return;s[t.dataset.sb]=t.checked;save();
+    if(t.checked&&t.dataset.sb==='inboxSms'&&INB())INB().readSms({since:Date.now(),limit:1}).then(()=>toast('已可以讀簡訊')).catch(err=>{s.inboxSms=false;save();t.checked=false;toast('沒有簡訊權限：'+err.message)})};
+  if($('#ibfolder'))$('#ibfolder').onclick=async()=>{try{const r=await INB().pickFolder();s.inboxFolder={uri:r.uri,name:r.name};inb().recSince=0;save();
+    const j=await INB().listFolder({uri:r.uri,since:Date.now()-7*864e5});toast(`已選 ${r.name}，最近 7 天有 ${(j.items||[]).length} 個錄音檔`);inb().recSince=Date.now()-2*864e5;save();vSettings()}catch(e){if(e.code!=='CANCEL')toast(e.message)}};
+  if($('#ibcal'))$('#ibcal').onclick=async()=>{try{const j=await INB().listCalendars();const L=j.items||[];if(!L.length)return toast('手機上找不到可以寫入的日曆');
+    const box=$('#ibcalres');box.innerHTML='<br>'+L.map(c=>`<label class="chk"><input type="radio" name="calpick" value="${c.id}" ${String(s.calId)===String(c.id)?'checked':''}>${esc(c.name)}${c.account&&c.account!==c.name?'（'+esc(c.account)+'）':''}</label>`).join('');
+    box.querySelectorAll('input').forEach(i=>i.onchange=()=>{const c=L.find(x=>String(x.id)===i.value);s.calId=c.id;s.calName=c.account||c.name;save();toast('之後會寫進：'+c.name)})}catch(e){toast(e.message)}};
   $('#view').oninput=e=>{const t=e.target;if(t.dataset.s!==undefined){s[t.dataset.s]=t.type==='number'?num(t.value):t.value;save()}if(t.dataset.p!==undefined){DB.prices[+t.dataset.p].p=num(t.value);save()}};
   $('#pReset').onclick=async()=>{if(await askC('把價格表全部改回 2026 行情建議價？你改過的價錢會被覆蓋。')){DB.prices=PRICE_DEF.map(x=>Object.assign({},x));save();toast('已套用行情建議價');vSettings()}};
   const importSetup=async t=>{const m=String(t||'').match(/ACSETUP:([A-Za-z0-9_-]+)/);if(!m)return toast('不是有效的設定碼');
@@ -1094,8 +1207,7 @@ function gcalUrl(e){const f=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d
 function jobHours(q,dt,tm,A){const s=q.slot;if(s&&s.end&&s.date===dt&&slotHHMM(s.slot)===tm){const[a,b]=[tm,s.end].map(x=>x.split(':').map(Number));const h=(b[0]*60+b[1]-a[0]*60-a[1])/60;if(h>0)return h}return A.h}
 /* 送到網站後台排進日曆；撞期時讓師傅選：改到建議空檔、照排、或取消 */
 async function bookCal(q,dt,tm,hrs,force){const e=calEvent(q,dt,tm,hrs);
-  const j=q.remote?await api('book',{id:q.rid,date:dt,time:tm,dur:e.dur,force:!!force},true)
-    :await api('add',{date:dt,time:tm,dur:e.dur,title:e.title,desc:e.desc,loc:e.loc,force:!!force},true);
+  const j=await calInsert(e,force,q);
   if(j.ok)return{ok:true,date:dt,time:tm};
   if(!j.conflict)throw new Error(j.error||'排程失敗');
   const c=j.conflict.map(x=>`「${x.title}」${x.start}–${x.end}`).join('、');
@@ -1106,7 +1218,7 @@ function nextSlot(o){const want=o.times||[];const map={0:'週日',6:'週六'};fo
   const ok=!want.length||want.some(t=>t.startsWith(lab)||t===lab);if(ok){const t=(want.find(t=>t.startsWith(lab))||'').replace(lab,'');return{date:ymd(d),slot:t||'下午'}}}return{date:addDays(ymd(),1),slot:'下午'}}
 function vReq(){const link=formLink();
   $('#view').innerHTML=`${apiOn()?`<div class="btns" style="margin:0 0 4px"><button class="btn grow" id="rqsync">⟳ 同步網站新案子</button></div><div class="muted" id="syncinfo" style="margin:0 0 10px">${esc(SYNC_INFO||'同步中…')}</div>`:''}
-  <div class="card"><h2 style="margin-bottom:4px">收到的需求</h2>${reqListHtml()}</div>
+  ${inboxHtml()}<div class="card"><h2 style="margin-bottom:4px">收到的需求</h2>${reqListHtml()}</div>
   <div class="card"><h2>📞 電話、簡訊、LINE 報修 → 自動整理</h2><div class="muted">把客戶的簡訊或 LINE 複製貼上，或講完電話後按鍵盤上的 🎤 用講的，會自動抓出姓名、電話、地址、時間、冷氣品牌型號和問題。</div>
    <textarea id="pstext" placeholder="例：我姓陳，日立分離式不冷，一直閃燈，新北市板橋區文化路一段188巷12號3樓，明天下午兩點，0912-345-678" style="margin-top:8px;min-height:96px"></textarea>
    <div class="btns"><button class="btn g" id="pspaste">從剪貼簿貼上</button><button class="btn grow" id="psgo">整理成需求單</button></div>
@@ -1116,9 +1228,9 @@ function vReq(){const link=formLink();
   ${apiOn()?'<details class="card"><summary style="font-weight:700">舊版：貼上用 LINE 傳來的填寫單</summary>':'<div class="card"><h2>分析客戶傳來的填寫單</h2>'}<div class="muted">在 LINE 長按客戶傳來的填寫單 → 複製，貼到下面。</div>
    <textarea id="rqtext" placeholder="貼上客戶傳來的【冷氣問題填寫單】" style="margin-top:8px"></textarea>
    <div class="btns"><button class="btn g" id="rqpaste">從剪貼簿貼上</button><button class="btn grow" id="rqgo">分析並產生回覆</button></div>${apiOn()?'</details>':'</div>'}`;
-  bindReq(link);bindParse();
+  bindReq(link);bindParse();bindInbox();
 }
-function reqListHtml(){return`${DB.reqs.slice().reverse().map(q=>`<div class="item" data-qid="${q.id}"><div class="grow"><div class="t">${esc(q.o.name||'客戶')} · ${esc((q.o.svc||[]).map(k=>SVCN[k]).join('、'))}</div><div class="muted">${esc(q.got)} ${esc(q.o.addr||'')}${q.slot&&q.slot.fromCustomer?' · 預約 '+esc(q.slot.date.slice(5))+' '+esc(q.slot.slot):''}${q.remote?' · 網站':''}</div></div><span class="tag ${q.status==='已回覆'?'ok':q.status==='已成交'?'pri':'warn'}">${esc(q.status)}</span>${q.rstatus?`<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':q.rstatus==='已取消'?'bad':q.rstatus==='待報價'||q.rstatus==='待約時間'?'warn':'pri'}" style="margin-left:4px">${esc(q.rstatus)}</span>`:''}</div>`).join('')||(apiOn()?'<div class="empty">還沒有。客戶在網站送出後，會自動出現在這裡。</div>':'<div class="empty">還沒有。客戶填好傳來後，貼上分析就會出現在這裡。</div>')}`}
+function reqListHtml(){return`${DB.reqs.slice().reverse().map(q=>`<div class="item" data-qid="${q.id}"><div class="grow"><div class="t">${esc(q.o.name||'客戶')} · ${esc((q.o.svc||[]).map(k=>SVCN[k]).join('、'))}</div><div class="muted">${esc(q.got)} ${esc(q.o.addr||'')}${q.slot&&q.slot.fromCustomer?' · 預約 '+esc(q.slot.date.slice(5))+' '+esc(q.slot.slot):''}${q.remote?' · 網站':''}${q.o.src&&!q.remote?' · '+esc(q.o.src):''}${q.cal?' · 📅 已排 '+esc(q.cal):q.calNote?' · ⚠️ 待確認時間':''}</div></div><span class="tag ${q.status==='已回覆'?'ok':q.status==='已成交'?'pri':'warn'}">${esc(q.status)}</span>${q.rstatus?`<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':q.rstatus==='已取消'?'bad':q.rstatus==='待報價'||q.rstatus==='待約時間'?'warn':'pri'}" style="margin-left:4px">${esc(q.rstatus)}</span>`:''}</div>`).join('')||(apiOn()?'<div class="empty">還沒有。客戶在網站送出後，會自動出現在這裡。</div>':'<div class="empty">還沒有。客戶填好傳來後，貼上分析就會出現在這裡。</div>')}`}
 function bindReq(link){
   $('#fsend').onclick=()=>lineShare(`您好，我是${DB.settings.company||''}${DB.settings.master||''}。${apiOn()?'冷氣清洗可以點下面連結直接看價格、選時間預約；冷氣有問題或要安裝，也可以點一點說明狀況、拍照傳給我，我看完馬上回覆報價和時間，謝謝！':'麻煩您點下面連結，選一選冷氣的狀況（大約 1 分鐘），填完按送出傳給我，我看了馬上回覆報價和可以過去的時間，謝謝！'}\n${link}`);
   $('#fcopy').onclick=async()=>{try{await navigator.clipboard.writeText(link);toast('已複製連結')}catch(e){$('#rqtext').value=link;toast('無法自動複製，連結已放在下方框框')}};
@@ -1148,7 +1260,7 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.it
   <div class="card"><h3 style="margin-top:0">報價項目（勾選要放進回覆的）</h3><div id="qqitems"></div><div id="qqsum" class="sum big"></div>
    <div class="muted">單價來自你的價格表，可以到報價單裡再改。</div></div>
   <div class="card"><h3 style="margin-top:0">${q.slot&&q.slot.fromCustomer?'客戶選的時間（可以改）':'可以過去的時間'}</h3><div class="row"><div><label style="margin-top:0">日期</label><input type="date" id="qqdate" value="${esc(slot.date)}"></div><div><label style="margin-top:0">時段</label>${q.remote?`<input type="time" id="qqslot" value="${esc(/^\d\d:\d\d$/.test(slot.slot)?slot.slot:'09:00')}" step="1800">`:`<select id="qqslot">${[...new Set(['上午','下午','晚上'].concat(/^\d/.test(slot.slot)?[slot.slot]:[]))].map(t=>`<option ${slot.slot===t?'selected':''}>${t}</option>`).join('')}</select>`}</div></div>
-   <div class="muted">預估工時 ${A.hourText}</div>${q.remote&&!['已確認','已預約','已取消'].includes(q.rstatus)?'<button class="btn ok full" id="qqbook">排進 Google 日曆並確認</button><div class="muted">跟客戶談好時間後再按，日曆會加上這筆預約（綠色），附導航連結；撞期會先問你。</div>':''}${!q.remote?`<button class="btn ok full" id="qqcal">${q.cal?'已排 '+esc(q.cal)+'，再排一次':'排進 Google 日曆'}</button><div class="muted">${apiOn()?'直接加到你的 Google 日曆（綠色），附導航連結；撞期會先問你。':'會打開 Google 日曆，確認後按「儲存」。設定網站後台後可以一鍵直接排、自動檢查撞期。'}</div>`:''}</div>
+   <div class="muted">預估工時 ${A.hourText}</div>${q.remote&&!['已確認','已預約','已取消'].includes(q.rstatus)?'<button class="btn ok full" id="qqbook">排進 Google 日曆並確認</button><div class="muted">跟客戶談好時間後再按，日曆會加上這筆預約（綠色），附導航連結；撞期會先問你。</div>':''}${!q.remote?`<button class="btn ok full" id="qqcal">${q.cal?'已排 '+esc(q.cal)+'，再排一次':'排進 Google 日曆'}</button><div class="muted">${calReady()?'直接加到你的 Google 日曆，附導航連結；撞期會先問你。':'會打開 Google 日曆，確認後按「儲存」。'}</div>${q.calNote&&!q.cal?`<div class="warnbox" style="margin-top:6px">${esc(q.calNote)}</div>`:''}`:''}</div>
   <div class="card"><h3 style="margin-top:0">回覆內容（可以改）</h3><textarea id="qqmsg" style="min-height:190px"></textarea>
    <div class="btns">${o.phone?'<button class="btn ok grow" id="qqsms">傳簡訊回覆</button>':''}<button class="btn g grow" id="qqline">用 LINE 回覆</button><button class="btn g" id="qqcopy">複製</button></div></div>
   <div class="btns"><button class="btn g grow" id="qqquote">轉成估價單</button><button class="btn g grow" id="qqcust">存進客戶名單</button>${o.phone?`<button class="btn g" id="qqtel">撥電話</button>`:''}${o.addr?`<button class="btn g" id="qqnav">導航</button>`:''}</div>
@@ -1177,7 +1289,7 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.it
     if(!await askC(`把 ${o.name||'客戶'} 排在 ${dt} ${tm}？`))return;try{const r=await bookCal(q,dt,tm,jobHours(q,dt,tm,A));if(!r.ok)return;
       q.rstatus='已確認';q.slot={date:r.date,slot:r.time,fromCustomer:true};save();toast('已排進 Google 日曆');openReq(q)}catch(e){toast('排程失敗：'+e.message)}};
   if($('#qqcal'))$('#qqcal').onclick=async()=>{const dt=$('#qqdate').value,tm=slotHHMM($('#qqslot').value);if(!dt)return toast('請先選日期');
-    if(!apiOn()){openExt(gcalUrl(calEvent(q,dt,tm,jobHours(q,dt,tm,A))));q.cal=dt+' '+tm;if(!DB.reqs.includes(q))DB.reqs.push(q);save();openReq(q);return}
+    if(!calReady()){openExt(gcalUrl(calEvent(q,dt,tm,jobHours(q,dt,tm,A))));q.cal=dt+' '+tm;if(!DB.reqs.includes(q))DB.reqs.push(q);save();openReq(q);return}
     if(!await askC(`把 ${o.name||'客戶'} 排在 ${dt} ${tm}？`))return;try{const r=await bookCal(q,dt,tm,jobHours(q,dt,tm,A));if(!r.ok)return;
       q.cal=r.date+' '+r.time;q.slot={date:r.date,slot:r.time};if(!DB.reqs.includes(q))DB.reqs.push(q);save();toast('已排進 Google 日曆');openReq(q)}catch(e){toast('排程失敗：'+e.message)}};
   if($('#qqnav'))$('#qqnav').onclick=()=>{const u=navUrl(o.addr);if(isNative())location.href=u;else window.open(u,'_blank')};/* App 內交給 Android 開 Google 地圖 App */

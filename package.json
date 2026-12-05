@@ -11,7 +11,8 @@
     "@capacitor/core": "^8.6.3",
     "@capacitor/filesystem": "^8.1.6",
     "@capacitor/local-notifications": "^8.3.1",
-    "@capacitor/share": "^8.0.3"
+    "@capacitor/share": "^8.0.3",
+    "capacitor-aircon-inbox": "file:native/inbox"
   },
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",
