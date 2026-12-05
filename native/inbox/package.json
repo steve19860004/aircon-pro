@@ -1,0 +1,11 @@
+{
+  "name": "capacitor-aircon-inbox",
+  "version": "0.1.0",
+  "private": true,
+  "description": "冷氣師傅助手：讀簡訊、讀通話錄音資料夾、接收 LINE AI 回覆轉來的訊息（本機外掛）",
+  "license": "GPL-3.0-or-later",
+  "main": "index.js",
+  "files": ["android/src/main/", "android/build.gradle", "index.js"],
+  "capacitor": { "android": { "src": "android" } },
+  "peerDependencies": { "@capacitor/core": ">=8.0.0" }
+}

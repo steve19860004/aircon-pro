@@ -1,6 +1,6 @@
 {
   "name": "aircon-pro",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "private": true,
   "description": "冷氣師傅助手：報價單、勘查估價、保養提醒、故障碼、聲音診斷（免 Root）",
   "license": "GPL-3.0-or-later",
@@ -11,7 +11,8 @@
     "@capacitor/core": "^8.6.3",
     "@capacitor/filesystem": "^8.1.6",
     "@capacitor/local-notifications": "^8.3.1",
-    "@capacitor/share": "^8.0.3"
+    "@capacitor/share": "^8.0.3",
+    "capacitor-aircon-inbox": "file:native/inbox"
   },
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",
