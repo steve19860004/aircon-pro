@@ -38,7 +38,6 @@ function doPost(e) {
   try { body = JSON.parse(e.postData.contents || '{}'); } catch (err) { return json({ ok: false, error: '資料格式錯誤' }); }
   try {
     if (body.action === 'book') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(book(body.id, body.date, body.time, body.dur, body.force)); }
-    if (body.action === 'add') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(addEvent(body)); }
     if (body.action === 'status') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(setStatus(body.id, body.status)); }
     return json(submit(body));
   } catch (err) { return json({ ok: false, error: String(err && err.message || err) }); }
@@ -256,20 +255,6 @@ function book(id, date, time, dur, force) {
       return { ok: true };
     }
     return { ok: false, error: '找不到這筆' };
-  } finally { lock.releaseLock(); }
-}
-
-// App 裡不是從網站來的案子（LINE 貼上、電話、錄音解析）直接排進日曆
-function addEvent(b) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date)) || !/^\d{2}:\d{2}$/.test(String(b.time))) return { ok: false, error: '日期或時間格式不對' };
-  const lock = LockService.getScriptLock(); lock.waitLock(20000);
-  try {
-    const cal = CalendarApp.getDefaultCalendar();
-    const a = new Date(b.date + 'T' + b.time + ':00+08:00'), z = new Date(a.getTime() + durMs(b.dur));
-    if (!b.force) { const c = conflictReply(cal, a, z, ''); if (c) return c; }
-    const ev = cal.createEvent('【預約】' + clean(b.title, 80), a, z, { description: clean(b.desc, 3000), location: clean(b.loc, 120) });
-    ev.setColor(CalendarApp.EventColor.GREEN); ev.addPopupReminder(60);
-    return { ok: true, evId: ev.getId() };
   } finally { lock.releaseLock(); }
 }
 
