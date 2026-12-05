@@ -1,0 +1,313 @@
+package tw.local.aircon.inbox;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.content.ContentValues;
+import android.provider.CalendarContract;
+import android.provider.DocumentsContract;
+import android.provider.Telephony;
+import android.util.Base64;
+
+import androidx.activity.result.ActivityResult;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+
+/**
+ * 冷氣師傅助手的「自動收件匣」原生功能（免 Root）：
+ * 1. readSms：讀收到的簡訊（需要使用者同意「簡訊」權限）
+ * 2. pickFolder / listFolder / readFile：讓師傅選一次通話錄音資料夾（系統資料夾選擇器，
+ *    不需要「所有檔案存取」權限），之後列出新錄音、讀檔送去轉文字
+ * 3. 手機日曆：listCalendars / findEvents / insertEvent（直接寫進手機上同步的 Google 日曆）
+ * 4. lineMessages：讀 LINE AI 回覆轉過來的訊息（LineMsgReceiver 存下來的）
+ */
+@CapacitorPlugin(
+    name = "Inbox",
+    permissions = {
+        @Permission(alias = "sms", strings = { Manifest.permission.READ_SMS }),
+        @Permission(alias = "calendar", strings = { Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR })
+    }
+)
+public class InboxPlugin extends Plugin {
+
+    // ---------- 簡訊 ----------
+    @PluginMethod
+    public void readSms(PluginCall call) {
+        if (getPermissionState("sms") != PermissionState.GRANTED) {
+            requestPermissionForAlias("sms", call, "smsPermCb");
+            return;
+        }
+        doReadSms(call);
+    }
+
+    @PluginMethod
+    public void smsPermission(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("granted", getPermissionState("sms") == PermissionState.GRANTED);
+        call.resolve(r);
+    }
+
+    @PermissionCallback
+    private void smsPermCb(PluginCall call) {
+        if (getPermissionState("sms") == PermissionState.GRANTED) doReadSms(call);
+        else call.reject("沒有讀取簡訊的權限", "DENIED");
+    }
+
+    private void doReadSms(PluginCall call) {
+        final long since = call.getLong("since", 0L);
+        final int limit = call.getInt("limit", 200);
+        new Thread(() -> {
+            JSArray arr = new JSArray();
+            String[] cols = { Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE };
+            try (Cursor c = getContext().getContentResolver().query(Telephony.Sms.Inbox.CONTENT_URI, cols,
+                    Telephony.Sms.DATE + ">?", new String[] { String.valueOf(since) }, Telephony.Sms.DATE + " DESC")) {
+                while (c != null && c.moveToNext() && arr.length() < limit) {
+                    JSObject o = new JSObject();
+                    o.put("id", c.getLong(0));
+                    o.put("from", c.getString(1));
+                    o.put("body", c.getString(2));
+                    o.put("date", c.getLong(3));
+                    arr.put(o);
+                }
+                JSObject r = new JSObject();
+                r.put("items", arr);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject("讀簡訊失敗：" + e.getMessage());
+            }
+        }).start();
+    }
+
+    // ---------- 錄音資料夾 ----------
+    @PluginMethod
+    public void pickFolder(PluginCall call) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(call, i, "folderPicked");
+    }
+
+    @ActivityCallback
+    private void folderPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            call.reject("沒有選資料夾", "CANCEL");
+            return;
+        }
+        Uri u = result.getData().getData();
+        try {
+            getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) { }
+        JSObject r = new JSObject();
+        r.put("uri", u.toString());
+        String id = DocumentsContract.getTreeDocumentId(u);
+        r.put("name", id.contains(":") ? id.substring(id.indexOf(':') + 1) : id);
+        call.resolve(r);
+    }
+
+    /** 列出資料夾（含往下 3 層子資料夾）裡的音訊檔，只回傳修改時間晚於 since 的。 */
+    @PluginMethod
+    public void listFolder(PluginCall call) {
+        final String uri = call.getString("uri");
+        final long since = call.getLong("since", 0L);
+        if (uri == null) { call.reject("缺少資料夾"); return; }
+        new Thread(() -> {
+            try {
+                Uri tree = Uri.parse(uri);
+                JSArray out = new JSArray();
+                walk(getContext().getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), since, 0, out);
+                JSObject r = new JSObject();
+                r.put("items", out);
+                call.resolve(r);
+            } catch (SecurityException e) {
+                call.reject("沒有這個資料夾的權限了，請重新選一次錄音資料夾", "NOPERM");
+            } catch (Exception e) {
+                call.reject("讀資料夾失敗：" + e.getMessage());
+            }
+        }).start();
+    }
+
+    private void walk(ContentResolver cr, Uri tree, String docId, long since, int depth, JSArray out) {
+        if (depth > 3 || out.length() > 500) return;
+        Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        String[] cols = { DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED };
+        try (Cursor c = cr.query(kids, cols, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                String id = c.getString(0), name = c.getString(1), mime = c.getString(2);
+                long size = c.isNull(3) ? 0 : c.getLong(3), mod = c.isNull(4) ? 0 : c.getLong(4);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    walk(cr, tree, id, since, depth + 1, out);
+                } else if (mod > since && isAudio(name, mime)) {
+                    JSObject o = new JSObject();
+                    o.put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString());
+                    o.put("name", name);
+                    o.put("mime", mime);
+                    o.put("size", size);
+                    o.put("modified", mod);
+                    out.put(o);
+                }
+            }
+        }
+    }
+
+    private static boolean isAudio(String name, String mime) {
+        if (mime != null && mime.startsWith("audio/")) return true;
+        String n = name == null ? "" : name.toLowerCase();
+        return n.endsWith(".m4a") || n.endsWith(".mp3") || n.endsWith(".amr") || n.endsWith(".aac")
+            || n.endsWith(".wav") || n.endsWith(".ogg") || n.endsWith(".3gp") || n.endsWith(".opus");
+    }
+
+    /** 讀檔成 base64（給 Gemini 轉文字）。 */
+    @PluginMethod
+    public void readFile(PluginCall call) {
+        final String uri = call.getString("uri");
+        final int max = call.getInt("maxBytes", 18 * 1024 * 1024);
+        if (uri == null) { call.reject("缺少檔案"); return; }
+        new Thread(() -> {
+            try {
+                Uri u = Uri.parse(uri);
+                ContentResolver cr = getContext().getContentResolver();
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                try (InputStream in = cr.openInputStream(u)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        bo.write(buf, 0, n);
+                        if (bo.size() > max) { call.reject("錄音檔太大（超過 18MB）", "TOOBIG"); return; }
+                    }
+                }
+                JSObject r = new JSObject();
+                String mime = cr.getType(u);
+                r.put("mime", mime == null ? "audio/mpeg" : mime);
+                r.put("b64", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject("讀錄音檔失敗：" + e.getMessage());
+            }
+        }).start();
+    }
+
+    // ---------- 手機日曆（CalendarContract，會自動同步到 Google 日曆） ----------
+    private boolean calOk(PluginCall call, String cb) {
+        if (getPermissionState("calendar") == PermissionState.GRANTED) return true;
+        requestPermissionForAlias("calendar", call, cb);
+        return false;
+    }
+
+    @PermissionCallback
+    private void calPermCb(PluginCall call) {
+        if (getPermissionState("calendar") != PermissionState.GRANTED) { call.reject("沒有日曆權限", "DENIED"); return; }
+        String m = call.getMethodName();
+        if ("listCalendars".equals(m)) listCalendars(call);
+        else if ("findEvents".equals(m)) findEvents(call);
+        else if ("insertEvent".equals(m)) insertEvent(call);
+    }
+
+    @PluginMethod
+    public void listCalendars(PluginCall call) {
+        if (!calOk(call, "calPermCb")) return;
+        String[] cols = { CalendarContract.Calendars._ID, CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+            CalendarContract.Calendars.ACCOUNT_NAME, CalendarContract.Calendars.ACCOUNT_TYPE,
+            CalendarContract.Calendars.IS_PRIMARY, CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL };
+        JSArray arr = new JSArray();
+        try (Cursor c = getContext().getContentResolver().query(CalendarContract.Calendars.CONTENT_URI, cols,
+                CalendarContract.Calendars.VISIBLE + "=1", null, null)) {
+            while (c != null && c.moveToNext()) {
+                if (c.getInt(5) < CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR) continue;
+                JSObject o = new JSObject();
+                o.put("id", c.getLong(0));
+                o.put("name", c.getString(1));
+                o.put("account", c.getString(2));
+                o.put("google", "com.google".equals(c.getString(3)));
+                o.put("primary", c.getInt(4) == 1);
+                arr.put(o);
+            }
+            JSObject r = new JSObject();
+            r.put("items", arr);
+            call.resolve(r);
+        } catch (Exception e) { call.reject("讀日曆失敗：" + e.getMessage()); }
+    }
+
+    /** 列出 [start,end) 之間所有看得到的日曆的行程（毫秒）。 */
+    @PluginMethod
+    public void findEvents(PluginCall call) {
+        if (!calOk(call, "calPermCb")) return;
+        long a = call.getLong("start", 0L), z = call.getLong("end", 0L);
+        Uri.Builder b = CalendarContract.Instances.CONTENT_URI.buildUpon();
+        android.content.ContentUris.appendId(b, a);
+        android.content.ContentUris.appendId(b, z);
+        String[] cols = { CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END,
+            CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.AVAILABILITY };
+        JSArray arr = new JSArray();
+        try (Cursor c = getContext().getContentResolver().query(b.build(), cols,
+                CalendarContract.Instances.VISIBLE + "=1", null, CalendarContract.Instances.BEGIN)) {
+            while (c != null && c.moveToNext()) {
+                if (c.getInt(4) == CalendarContract.Events.AVAILABILITY_FREE) continue;
+                JSObject o = new JSObject();
+                o.put("title", c.getString(0));
+                o.put("start", c.getLong(1));
+                o.put("end", c.getLong(2));
+                o.put("allDay", c.getInt(3) == 1);
+                arr.put(o);
+            }
+            JSObject r = new JSObject();
+            r.put("items", arr);
+            call.resolve(r);
+        } catch (Exception e) { call.reject("讀行程失敗：" + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void insertEvent(PluginCall call) {
+        if (!calOk(call, "calPermCb")) return;
+        try {
+            ContentValues v = new ContentValues();
+            v.put(CalendarContract.Events.CALENDAR_ID, call.getLong("calendarId", 0L));
+            v.put(CalendarContract.Events.TITLE, call.getString("title", ""));
+            v.put(CalendarContract.Events.DESCRIPTION, call.getString("desc", ""));
+            v.put(CalendarContract.Events.EVENT_LOCATION, call.getString("loc", ""));
+            v.put(CalendarContract.Events.DTSTART, call.getLong("start", 0L));
+            v.put(CalendarContract.Events.DTEND, call.getLong("end", 0L));
+            v.put(CalendarContract.Events.EVENT_TIMEZONE, "Asia/Taipei");
+            v.put(CalendarContract.Events.HAS_ALARM, 1);
+            Uri u = getContext().getContentResolver().insert(CalendarContract.Events.CONTENT_URI, v);
+            if (u == null) { call.reject("寫入日曆失敗"); return; }
+            long id = Long.parseLong(u.getLastPathSegment());
+            ContentValues rv = new ContentValues();
+            rv.put(CalendarContract.Reminders.EVENT_ID, id);
+            rv.put(CalendarContract.Reminders.MINUTES, call.getInt("remind", 60));
+            rv.put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT);
+            getContext().getContentResolver().insert(CalendarContract.Reminders.CONTENT_URI, rv);
+            JSObject r = new JSObject();
+            r.put("id", id);
+            call.resolve(r);
+        } catch (Exception e) { call.reject("寫入日曆失敗：" + e.getMessage()); }
+    }
+
+    // ---------- LINE AI 回覆轉來的訊息 ----------
+    @PluginMethod
+    public void lineMessages(PluginCall call) {
+        JSObject r = new JSObject();
+        try {
+            r.put("items", new JSArray(LineMsgReceiver.load(getContext()).toString()));
+        } catch (Exception e) {
+            r.put("items", new JSArray());
+        }
+        call.resolve(r);
+    }
+}
