@@ -34,7 +34,7 @@ import java.io.InputStream;
  * 2. pickFolder / listFolder / readFile：讓師傅選一次通話錄音資料夾（系統資料夾選擇器，
  *    不需要「所有檔案存取」權限），之後列出新錄音、讀檔送去轉文字
  * 3. 手機日曆：listCalendars / findEvents / insertEvent（直接寫進手機上同步的 Google 日曆）
- * 4. lineMessages：讀 LINE AI 回覆轉過來的訊息（LineMsgReceiver 存下來的）
+ * 4. lineMessages：讀「LINE AI 回覆」訊息備份裡的報修訊息
  */
 @CapacitorPlugin(
     name = "Inbox",
@@ -300,14 +300,29 @@ public class InboxPlugin extends Plugin {
     }
 
     // ---------- LINE AI 回覆轉來的訊息 ----------
+    /** 讀「LINE AI 回覆」訊息備份裡的報修訊息（要在 LINE AI 回覆 ⑦ 打開開關）。 */
     @PluginMethod
     public void lineMessages(PluginCall call) {
-        JSObject r = new JSObject();
-        try {
-            r.put("items", new JSArray(LineMsgReceiver.load(getContext()).toString()));
-        } catch (Exception e) {
-            r.put("items", new JSArray());
-        }
-        call.resolve(r);
+        final long since = call.getLong("since", 0L);
+        new Thread(() -> {
+            JSObject r = new JSObject();
+            JSArray arr = new JSArray();
+            Uri u = Uri.parse("content://tw.local.lineai.repairmsgs/messages?since=" + since);
+            try (Cursor c = getContext().getContentResolver().query(u, null, null, null, null)) {
+                if (c == null) { r.put("installed", false); r.put("items", arr); call.resolve(r); return; }
+                while (c.moveToNext()) {
+                    JSObject o = new JSObject();
+                    o.put("time", c.getLong(0));
+                    o.put("sender", c.getString(1));
+                    o.put("text", c.getString(2));
+                    arr.put(o);
+                }
+                r.put("installed", true);
+                r.put("items", arr);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject("讀不到 LINE AI 回覆的備份：" + e.getMessage(), "LINEAI");
+            }
+        }).start();
     }
 }

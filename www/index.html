@@ -538,9 +538,12 @@ async function scanSms(out){const P=INB();if(!P||!DB.settings.inboxSms)return;co
     if(!looksRepair(m.body))continue;const r=RepairParser.parse(m.body,new Date(m.date));
     const q=addInboxReq(r,`【簡訊 ${fmtTs(m.date)} ${m.from}】\n${m.body}`,'簡訊',sid,{phone:m.from});if(q)out.push(q)}
   I.smsSince=max}
-async function scanLine(out){const P=INB();if(!P||!DB.settings.inboxLine)return;const I=inb();const j=await P.lineMessages();
-  for(const m of (j.items||[]).slice().reverse()){const sid='line:'+m.id;if(I.seen[sid])continue;I.seen[sid]=1;if(!looksRepair(m.text))continue;
-    const r=RepairParser.parse(m.text,new Date(m.time));const q=addInboxReq(r,`【LINE ${fmtTs(m.time)} ${m.sender}】\n${m.text}`,'LINE',sid,{name:m.sender});if(q)out.push(q)}}
+/* LINE：讀「LINE AI 回覆」訊息備份裡的報修訊息（它那邊只會給有報修關鍵字的） */
+async function scanLine(out){const P=INB();if(!P||!DB.settings.inboxLine)return;const I=inb();
+  const j=await P.lineMessages({since:I.lineSince||Date.now()-3*864e5});if(j.installed===false)throw new Error('這支手機沒有裝「LINE AI 回覆」');let max=I.lineSince||0;
+  for(const m of (j.items||[]).slice().sort((a,b)=>a.time-b.time)){max=Math.max(max,m.time);const sid='line:'+m.time+':'+m.sender;if(I.seen[sid])continue;I.seen[sid]=1;if(!looksRepair(m.text))continue;
+    const r=RepairParser.parse(m.text,new Date(m.time));const q=addInboxReq(r,`【LINE ${fmtTs(m.time)} ${m.sender}】\n${m.text}`,'LINE',sid,{name:m.sender});if(q)out.push(q)}
+  I.lineSince=max}
 async function scanRecs(){const P=INB(),f=DB.settings.inboxFolder;if(!P||!f||!f.uri)return 0;const I=inb();
   const since=I.recSince||Date.now()-2*864e5;const j=await P.listFolder({uri:f.uri,since});let n=0,max=since;
   for(const x of j.items||[]){max=Math.max(max,x.modified);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid])continue;I.seen[sid]='rec';
@@ -1017,7 +1020,7 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   ${priceGroups().map(([g,list])=>`<h3>${esc(g)}</h3>`+list.map(p=>{const i=DB.prices.indexOf(p);const d=PRICE_DEF.find(x=>x.k===p.k);return`<div class="row" style="margin-top:6px"><div style="flex:2;font-size:14px">${esc(p.n)}<div class="muted" style="font-size:12px">${esc(d&&d.r||'')}${d&&num(p.p)!==d.p?' · 建議 '+d.p.toLocaleString():''}</div></div><div><input data-p="${i}" type="number" inputmode="decimal" value="${esc(p.p)}"></div></div>`}).join('')).join('')}</div>
   ${INB()?`<div class="card"><h2>📥 自動收件匣與排程</h2><div class="muted">打開「需求單」時自動檢查新的報修，抓到日期就排進 Google 日曆（附導航連結），撞期的會留著讓你確認。資料只在這支手機和你的日曆裡。</div>
    <label class="chk"><input type="checkbox" data-sb="inboxSms" ${s.inboxSms?'checked':''}>看簡訊（第一次會要「簡訊」權限）</label>
-   <label class="chk"><input type="checkbox" data-sb="inboxLine" ${s.inboxLine?'checked':''}>看 LINE（要在「LINE AI 回覆」打開「轉報修給冷氣師傅助手」）</label>
+   <label class="chk"><input type="checkbox" data-sb="inboxLine" ${s.inboxLine?'checked':''}>看 LINE（讀「LINE AI 回覆」的訊息備份，要先在它的 ⑦ 打開「讓冷氣師傅助手讀取報修訊息」）</label>
    <label>通話錄音資料夾</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder">${s.inboxFolder&&s.inboxFolder.uri?'已選：'+esc(s.inboxFolder.name)+'（重選）':'選擇錄音資料夾'}</button></div>
    <div class="muted">選手機「錄音機」存通話錄音的資料夾（檔名像 CALL_20261204_091709_陳先生）。小米通常在 MIUI/sound_recorder/call_rec，vivo／iQOO 通常在 Recordings 底下的 Call 或 Record。</div>
    <label class="chk"><input type="checkbox" data-sb="inboxAutoRec" ${s.inboxAutoRec?'checked':''}>每天自動整理錄音一次（當天的錄音合併送出，只用 1 次額度）</label>
