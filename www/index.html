@@ -102,20 +102,20 @@ const isNative=()=>!!(window.Capacitor&&window.Capacitor.isNativePlatform&&windo
 const plug=n=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins[n];
 
 /* 2026 行情建議價（2026-11 整理：PRO360 2026 價目統計、冷氣行公開價目、電商安裝經驗分享） */
-const PRICE_VER=2;
+const PRICE_VER=3;
 const PRICE_DEF=[
- {g:'基本安裝',k:'s1',n:'分離式安裝 2.2–2.9kW',p:3500,r:'行情約 3,500–4,000'},
- {g:'基本安裝',k:'s2',n:'分離式安裝 3.0–4.5kW',p:4300,r:'行情約 4,000–4,500'},
- {g:'基本安裝',k:'s3',n:'分離式安裝 4.6–6.4kW',p:5500,r:'行情約 4,500–5,500'},
- {g:'基本安裝',k:'s4',n:'分離式安裝 6.5–9.2kW',p:6500,r:'行情約 6,000–6,500'},
- {g:'基本安裝',k:'s5',n:'分離式安裝 9.3–11kW',p:7500,r:'行情約 6,500–7,500'},
- {g:'基本安裝',k:'s6',n:'分離式安裝 12–15kW',p:9000,r:'行情約 7,000–9,000'},
+ {g:'基本安裝',k:'s1',n:'分離式安裝 2.2–2.9kW',p:4500,r:'行情約 3,500–6,000'},
+ {g:'基本安裝',k:'s2',n:'分離式安裝 3.0–4.5kW',p:5500,r:'行情約 4,000–7,000'},
+ {g:'基本安裝',k:'s3',n:'分離式安裝 4.6–6.4kW',p:6500,r:'行情約 5,000–8,000'},
+ {g:'基本安裝',k:'s4',n:'分離式安裝 6.5–9.2kW',p:7500,r:'行情約 6,500–8,000'},
+ {g:'基本安裝',k:'s5',n:'分離式安裝 9.3–11kW',p:9000,r:'行情約 7,500–9,000'},
+ {g:'基本安裝',k:'s6',n:'分離式安裝 12–15kW',p:11000,r:'行情約 9,000–11,000'},
  {g:'基本安裝',k:'hide',n:'吊隱式安裝（基本）',p:6250,r:'行情約 3,500–9,000'},
- {g:'基本安裝',k:'w1',n:'窗型安裝 2.2–2.9kW',p:1200,r:'行情約 1,200'},
- {g:'基本安裝',k:'w2',n:'窗型安裝 3.0–4.5kW',p:1300,r:'行情約 1,300'},
- {g:'基本安裝',k:'w3',n:'窗型安裝 4.6–6.4kW',p:1500,r:'行情約 1,500'},
- {g:'基本安裝',k:'w4',n:'窗型安裝 6.5–9.2kW',p:1700,r:'行情約 1,700'},
- {g:'基本安裝',k:'w5',n:'窗型安裝 9.3kW 以上',p:2500,r:'行情約 2,500'},
+ {g:'基本安裝',k:'w1',n:'窗型安裝 2.2–2.9kW',p:1800,r:'行情約 1,200–2,000'},
+ {g:'基本安裝',k:'w2',n:'窗型安裝 3.0–4.5kW',p:2200,r:'行情約 1,300–2,200'},
+ {g:'基本安裝',k:'w3',n:'窗型安裝 4.6–6.4kW',p:2600,r:'行情約 1,500–2,600'},
+ {g:'基本安裝',k:'w4',n:'窗型安裝 6.5–9.2kW',p:3000,r:'行情約 1,700–3,000'},
+ {g:'基本安裝',k:'w5',n:'窗型安裝 9.3kW 以上',p:3500,r:'行情約 2,500–3,500'},
  {g:'估價設定',k:'incl',n:'基本安裝含銅管長度（米）',p:5,isNum:1,r:'業界常見 5 米'},
  {g:'估價設定',k:'gasFree',n:'免追加冷媒的管長（米）',p:10,isNum:1,r:'依機型手冊，常見 7.5–10 米'},
  {g:'估價設定',k:'gpm',n:'追加冷媒（每米幾克）',p:20,isNum:1,r:'常見 10–20 克，依手冊'},
@@ -141,9 +141,9 @@ const PRICE_DEF=[
  {g:'拆機移機',k:'oldW',n:'拆舊機（窗型）',p:800,r:'行情約 500–1,500'},
  {g:'拆機移機',k:'move',n:'分離式移機（原地）',p:5000,r:'行情約 4,000 起'},
  {g:'拆機移機',k:'moveW',n:'窗型移機（原地）',p:2000,r:'行情約 1,600–2,500'},
- {g:'清洗維修',k:'wash',n:'分離式清洗（掛洗，每台）',p:2000,r:'行情約 1,800–2,500'},
- {g:'清洗維修',k:'washD',n:'分離式清洗（拆洗，每台）',p:3500,r:'行情約 2,500–4,500'},
- {g:'清洗維修',k:'washW',n:'窗型清洗（每台）',p:2500,r:'依現場自訂'},
+ {g:'清洗維修',k:'wash',n:'分離式清洗（掛洗，每台）',p:1500,r:'行情約 1,500–2,500'},
+ {g:'清洗維修',k:'washD',n:'分離式清洗（拆洗，每台）',p:2500,r:'行情約 2,500–4,500'},
+ {g:'清洗維修',k:'washW',n:'窗型清洗（每台）',p:2000,r:'行情約 1,500–2,500'},
  {g:'清洗維修',k:'washO',n:'室外機清洗（每台）',p:800,r:'行情約 300–1,500'},
  {g:'清洗維修',k:'check',n:'到府檢測費（不維修時）',p:600,r:'行情約 500–800'},
  {g:'清洗維修',k:'capRep',n:'啟動電容更換',p:1800,r:'依零件自訂'},
@@ -151,15 +151,17 @@ const PRICE_DEF=[
  {g:'清洗維修',k:'leakFix',n:'冷媒洩漏檢修（抓漏）',p:2500,r:'依現場自訂'}];
 /* v1 舊預設值：使用者沒改過的就自動換成新行情 */
 const OLD_V1={incl:4,gpm:20,high:1500,rack:1500,circB:1500,circM:150,old:1000,hole:800,cover:150,wash:2500,check:800};
+/* v2 舊預設值（2026-12 調整安裝價與清洗價）：沒改過的自動換成新價 */
+const OLD_V2={s1:3500,s2:4300,s3:5500,s4:6500,s5:7500,s6:9000,w1:1200,w2:1300,w3:1500,w4:1700,w5:2500,wash:2000,washD:3500,washW:2500};
 function defaults(){return{
   settings:{company:'',master:'',phone:'',line:'',address:'',taxId:'',bank:'',terms:'本報價有效期限 30 天。\n安裝後保固 1 年（人為損壞除外）。',
-    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',model:'gemini-2.5-flash',careMonths:12,inboxSms:false,inboxLine:false,inboxFolder:null,inboxAutoRec:true,inboxHour:19,inboxAiCap:3,autoCal:true,calId:'',calName:'',
+    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',promoPP:'1000,2000,1500',promoStart:'2026-12-09',promoEnd:'2027-01-31',model:'gemini-2.5-flash',careMonths:12,inboxSms:false,inboxLine:false,inboxFolder:null,inboxAutoRec:true,inboxHour:19,inboxAiCap:3,autoCal:true,calId:'',calName:'',
     careMsg:'{客戶}您好，我是{公司}{師傅}。您{位置}的冷氣上次保養是 {上次}，已經快一年了，建議清洗保養，維持冷房效能和空氣品質。需要預約請直接回覆我，謝謝！'},
   prices:PRICE_DEF.map(x=>Object.assign({},x)),
   priceVer:PRICE_VER,quotes:[],customers:[],codes:[],reports:[],reqs:[]};}
 function fromSaved(s){try{if(s){const d=defaults();d.settings=Object.assign(d.settings,s.settings||{});
   if(s.prices&&s.prices.length){const m={};s.prices.forEach(p=>m[p.k]=p);const ver=s.priceVer||1;
-    d.prices=d.prices.map(p=>{const o=m[p.k];if(!o)return p;if(ver<2&&OLD_V1[p.k]!==undefined&&num(o.p)===OLD_V1[p.k])return p;return Object.assign(p,{p:o.p})})}
+    d.prices=d.prices.map(p=>{const o=m[p.k];if(!o)return p;if(ver<2&&OLD_V1[p.k]!==undefined&&num(o.p)===OLD_V1[p.k])return p;if(ver<3&&OLD_V2[p.k]!==undefined&&(num(o.p)===OLD_V2[p.k]||(ver<2&&OLD_V1[p.k]!==undefined&&num(o.p)===OLD_V1[p.k])))return p;return Object.assign(p,{p:o.p})})}
   d.priceVer=PRICE_VER;
   d.quotes=s.quotes||[];d.customers=s.customers||[];d.codes=s.codes||[];d.reports=s.reports||[];d.reqs=s.reqs||[];d.inbox=s.inbox||null;return d}}catch(e){}return defaults()}
 function load(){try{return fromSaved(JSON.parse(localStorage.getItem(KEY)||'null'))}catch(e){return defaults()}}
@@ -1037,6 +1039,7 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   <div class="btns"><button class="btn g" id="setupPaste">從剪貼簿貼上</button><button class="btn grow" id="setupGo">匯入</button></div></div>
   <div class="card"><h2>網站聯動（客戶線上填單、預約）</h2><div class="muted">照「網站後台設定教學」部署好 Google 後台後，把網址和 App 金鑰貼在這裡。客戶在網站送出的單子、照片、預約時段，就會自動出現在「需求單」。</div>
   ${f('apiUrl','後台網址','url','https://script.google.com/macros/s/…/exec')}${f('apiKey','App 金鑰','password')}${f('siteUrl','你的服務網站網址（選填）','url','https://…')}
+  <div class="muted" style="margin-top:10px">清洗活動價：分享給客人的預約連結會帶上活動價（掛洗、拆洗、窗型，用逗號隔開），過了結束日自動恢復原價；不辦活動就清空。</div>${f('promoPP','活動價（掛洗,拆洗,窗型）','text','1000,2000,1500')}${f('promoStart','活動開始日','date')}${f('promoEnd','活動結束日','date')}
   <button class="btn g s" id="atest" style="margin-top:8px">測試連線</button> <span id="ares" class="muted"></span></div>
   <div class="card"><h2>AI（故障碼、聲音診斷）</h2>${f('geminiKey','Gemini API 金鑰','password','AIza…')}${f('model','模型名稱')}
   <div class="muted">到 Google AI Studio 免費申請金鑰。金鑰只存在這支手機裡。</div><button class="btn g s" id="ktest" style="margin-top:8px">測試金鑰</button> <span id="kres" class="muted"></span></div>
@@ -1159,7 +1162,7 @@ async function syncRemote(silent){if(!apiOn())return 0;try{const j=await api('li
   save();SYNC_INFO=`上次同步 ${new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}，網站共 ${j.items.length} 筆`;if(!silent)toast(n?`同步完成：${n} 筆新案子`:'沒有新案子');return n}catch(e){SYNC_INFO='同步失敗：'+(e.message==='Failed to fetch'?'連不到後台，請檢查網路或後台網址':e.message);if(!silent)toast(SYNC_INFO);return 0}}
 const PHOTO_CACHE={};
 function openPhoto(src){const d=document.createElement('div');d.className='sheet open';d.style.zIndex=45;d.style.alignItems='center';d.innerHTML=`<img src="${src}" style="max-width:100%;max-height:92vh;border-radius:8px">`;d.onclick=()=>d.remove();document.body.appendChild(d)}
-function formLink(){const s=DB.settings,p=new URLSearchParams();if(s.company)p.set('n',s.company);if(s.master)p.set('m',s.master);if(s.phone)p.set('t',s.phone);if(s.line)p.set('l',s.line);if(apiOn())p.set('api',s.apiUrl.trim());p.set('wp',[P('wash'),P('washD'),P('washW')].join(','));const q=p.toString();return FORM_URL+(q?'?'+q:'')}
+function formLink(){const s=DB.settings,p=new URLSearchParams();if(s.company)p.set('n',s.company);if(s.master)p.set('m',s.master);if(s.phone)p.set('t',s.phone);if(s.line)p.set('l',s.line);if(apiOn())p.set('api',s.apiUrl.trim());p.set('wp',[P('wash'),P('washD'),P('washW')].join(','));if(s.promoPP&&s.promoEnd){p.set('pp',s.promoPP);if(s.promoStart)p.set('pf',s.promoStart);p.set('pe',s.promoEnd)}const q=p.toString();return FORM_URL+(q?'?'+q:'')}
 function decodeReq(text){const m=String(text||'').match(/#AC1:([A-Za-z0-9_-]+)/);if(!m)return null;
   try{let b=m[1].replace(/-/g,'+').replace(/_/g,'/');while(b.length%4)b+='=';const o=JSON.parse(new TextDecoder().decode(b64ToBytes(b)));return o&&o.v===1?o:null}catch(e){return null}}
 const SVCN={cold:'不冷／不夠冷',heat:'暖氣不熱',leak:'漏水／滴水',noise:'有怪聲',smell:'有異味',power:'跳電／開不了機',code:'面板閃燈／代碼',wash:'清洗保養',install:'安裝新機／移機',other:'其他'};
