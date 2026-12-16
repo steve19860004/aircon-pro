@@ -56,12 +56,30 @@ jobs:
 
       - name: Build (fixed signing key so updates keep your data)
         run: |
-          mkdir -p ~/.android
-          cp aircon-debug.keystore ~/.android/debug.keystore
+          # 明確指定用 repo 裡的固定金鑰簽章（之前放在 ~/.android 沒被 Gradle 用到，每次都換新金鑰，無法覆蓋安裝）
+          cat >> android/app/build.gradle <<'EOF'
+          android {
+              signingConfigs {
+                  fixed {
+                      storeFile rootProject.file('../aircon-debug.keystore')
+                      storePassword 'android'
+                      keyAlias 'androiddebugkey'
+                      keyPassword 'android'
+                  }
+              }
+              buildTypes { debug { signingConfig signingConfigs.fixed } }
+          }
+          EOF
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../aircon-pro.apk
+
+      - name: Check signing key (must be the fixed key, or updates can't install over the old app)
+        run: |
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs aircon-pro.apk | tee sig.txt
+          grep -qi "70631a969249baec0a5dcbca751215eaf39e39b64e96d8313c673daaee7ffb3a" sig.txt || { echo "簽章不是固定金鑰，停止"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
