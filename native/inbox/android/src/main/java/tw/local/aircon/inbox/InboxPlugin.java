@@ -129,9 +129,16 @@ public class InboxPlugin extends Plugin {
             try {
                 Uri tree = Uri.parse(uri);
                 JSArray out = new JSArray();
-                walk(getContext().getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), since, 0, out);
+                java.util.ArrayList<JSObject> all = new java.util.ArrayList<>();
+                walk(getContext().getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), since, 0, out, all);
                 JSObject r = new JSObject();
                 r.put("items", out);
+                // 檢查用：資料夾裡讀得到幾個檔案、最新的 10 個是什麼（不管時間和類型）
+                all.sort((a, b) -> Long.compare(b.optLong("modified", 0), a.optLong("modified", 0)));
+                JSArray newest = new JSArray();
+                for (int k = 0; k < Math.min(10, all.size()); k++) newest.put(all.get(k));
+                r.put("total", all.size());
+                r.put("newest", newest);
                 call.resolve(r);
             } catch (SecurityException e) {
                 call.reject("沒有這個資料夾的權限了，請重新選一次錄音資料夾", "NOPERM");
@@ -141,8 +148,8 @@ public class InboxPlugin extends Plugin {
         }).start();
     }
 
-    private void walk(ContentResolver cr, Uri tree, String docId, long since, int depth, JSArray out) {
-        if (depth > 3 || out.length() > 500) return;
+    private void walk(ContentResolver cr, Uri tree, String docId, long since, int depth, JSArray out, java.util.List<JSObject> all) {
+        if (depth > 3 || out.length() > 500 || all.size() > 3000) return;
         Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         String[] cols = { DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE,
@@ -151,9 +158,17 @@ public class InboxPlugin extends Plugin {
             while (c != null && c.moveToNext()) {
                 String id = c.getString(0), name = c.getString(1), mime = c.getString(2);
                 long size = c.isNull(3) ? 0 : c.getLong(3), mod = c.isNull(4) ? 0 : c.getLong(4);
+                if (mod > 0 && mod < 100000000000L) mod *= 1000; // 有些系統給的是秒，不是毫秒
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    walk(cr, tree, id, since, depth + 1, out);
-                } else if (mod > since && isAudio(name, mime)) {
+                    walk(cr, tree, id, since, depth + 1, out, all);
+                    continue;
+                }
+                JSObject f = new JSObject();
+                f.put("name", name); f.put("mime", mime); f.put("size", size); f.put("modified", mod);
+                f.put("audio", isAudio(name, mime));
+                all.add(f);
+                // 修改時間讀不到（0）的也收進來，交給 App 用檔名上的日期判斷
+                if ((mod > since || mod == 0) && isAudio(name, mime)) {
                     JSObject o = new JSObject();
                     o.put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString());
                     o.put("name", name);
