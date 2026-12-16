@@ -688,9 +688,14 @@ async function calInsert(e,force,q){
   const ev={title:'【預約】'+e.title,desc:e.desc,loc:e.loc,start:a,end:z,remind:60};
   try{await P.insertEvent(Object.assign({calendarId:calId},ev))}
   catch(err){/* 寫入失敗：換一個日曆再試一次（存的日曆可能被關掉同步或刪了） */
-    DB.settings.calId='';const id2=await pickCalId();if(String(id2)===String(calId))throw new Error(calErrMsg(err));
-    try{await P.insertEvent(Object.assign({calendarId:id2},ev))}catch(e2){throw new Error(calErrMsg(e2))}}
+    DB.settings.calId='';const id2=await pickCalId();if(String(id2)===String(calId))throw calErr(err,ev);
+    try{await P.insertEvent(Object.assign({calendarId:id2},ev))}catch(e2){throw calErr(e2,ev)}}
   return{ok:true}}
+function calErr(e,ev){const x=new Error(calErrMsg(e));x.code='CALFAIL';x.ev=ev;return x}
+/* 直接寫入失敗時的備援：打開日曆 App 的新增畫面（已填好），師傅按儲存 */
+async function calFallback(e){if(!e||e.code!=='CALFAIL'||!INB()||!INB().openInsert)return false;
+  if(!await askC(`直接寫入日曆失敗（${e.message.split('。')[0]}）。\n改打開日曆 App 的新增畫面（內容都填好了），你按「儲存」就完成？`))return false;
+  await INB().openInsert(e.ev);return true}
 function calErrMsg(e){const m=String(e&&e.message||e||'');if(/權限|DENIED|permission/i.test(m))return'沒有日曆權限，請到手機「設定 → 應用程式 → 冷氣師傅助手 → 權限」打開「日曆」';
   return m.replace(/[:：]\s*null$/,'')+'。請到 ⚙︎ 設定按「選擇要寫入的日曆」重選一次，並確認手機的 Google 日曆有開同步'}
 
@@ -1337,7 +1342,9 @@ function bindReq(link){
   if($('#rqsync'))$('#rqsync').onclick=async()=>{$('#rqsync').disabled=true;$('#rqsync').textContent='同步中…';await syncRemote();vReq()};
   if(apiOn()&&Date.now()-(vReq._t||0)>20000){vReq._t=Date.now();syncRemote(true).then(n=>{if(cur!=='req')return;if(n){toast(`有 ${n} 筆網站新案子`);vReq()}else{const el=$('#syncinfo');if(el)el.textContent=SYNC_INFO}})}
 }
-function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.items.filter(i=>i.on).map(i=>i.k);
+function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);
+  /* 舊的「日期已經過了／沒抓到日期」提示：日期已經改成今天以後就拿掉 */
+  if(q.calNote&&/日期已經過了|沒有抓到日期/.test(q.calNote)&&q.slot&&q.slot.date&&q.slot.date>=ymd())q.calNote='';if(!q.sel)q.sel=A.items.filter(i=>i.on).map(i=>i.k);
   const slot=q.slot||nextSlot(o);
   const detail=(o.svc||[]).map(k=>SVCN[k]).join('、');
   openSheet(`<div class="hd"><h2>${esc(o.name||'客戶')}的需求</h2><button class="btn s g" id="qqx">關閉</button></div>
@@ -1384,7 +1391,8 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.it
   if($('#qqcal'))$('#qqcal').onclick=async()=>{const dt=$('#qqdate').value,tm=slotHHMM($('#qqslot').value);if(!dt)return toast('請先選日期');
     if(!calReady())return toast('排進日曆要在 App（APK）裡使用');
     if(!await askC(`把 ${o.name||'客戶'} 排在 ${dt} ${tm}？`))return;try{const r=await bookCal(q,dt,tm,jobHours(q,dt,tm,A));if(!r.ok)return;
-      q.cal=r.date+' '+r.time;q.calNote='';q.slot={date:r.date,slot:r.time};if(!DB.reqs.includes(q))DB.reqs.push(q);save();toast('已排進 Google 日曆');openReq(q)}catch(e){toast('排程失敗：'+e.message)}};
+      q.cal=r.date+' '+r.time;q.calNote='';q.slot={date:r.date,slot:r.time};if(!DB.reqs.includes(q))DB.reqs.push(q);save();toast('已排進 Google 日曆');openReq(q)}
+    catch(e){try{if(await calFallback(e)){q.cal=dt+' '+tm;q.calNote='';q.slot={date:dt,slot:tm};if(!DB.reqs.includes(q))DB.reqs.push(q);save();toast('在日曆 App 按「儲存」就排好了');return}}catch(e2){}toast('排程失敗：'+e.message)}};
   if($('#qqnav'))$('#qqnav').onclick=()=>{const u=navUrl(o.addr);if(isNative())location.href=u;else window.open(u,'_blank')};/* App 內交給 Android 開 Google 地圖 App */
   if($('#qqcancel'))$('#qqcancel').onclick=async()=>{if(await askC('取消這筆預約？Google 日曆上的預約會一起刪掉。'))setR('已取消')};
   if($('#qqph')){const box=$('#qqph');q.photos.forEach(async(id,i)=>{try{if(!PHOTO_CACHE[id]){const j=await api('photo',{id});if(!j.ok)throw 0;PHOTO_CACHE[id]=j.data}
