@@ -290,30 +290,60 @@ public class InboxPlugin extends Plugin {
     @PluginMethod
     public void insertEvent(PluginCall call) {
         if (!calOk(call, "calPermCb")) return;
-        try {
-            ContentValues v = new ContentValues();
-            v.put(CalendarContract.Events.CALENDAR_ID, call.getLong("calendarId", 0L));
-            v.put(CalendarContract.Events.TITLE, call.getString("title", ""));
-            v.put(CalendarContract.Events.DESCRIPTION, call.getString("desc", ""));
-            v.put(CalendarContract.Events.EVENT_LOCATION, call.getString("loc", ""));
-            v.put(CalendarContract.Events.DTSTART, call.getLong("start", 0L));
-            v.put(CalendarContract.Events.DTEND, call.getLong("end", 0L));
-            v.put(CalendarContract.Events.EVENT_TIMEZONE, "Asia/Taipei");
-            v.put(CalendarContract.Events.HAS_ALARM, 1);
-            Uri u = getContext().getContentResolver().insert(CalendarContract.Events.CONTENT_URI, v);
-            if (u == null) { call.reject("寫入日曆失敗：手機日曆沒有接受這筆行程"); return; }
-            long id = Long.parseLong(u.getLastPathSegment());
+        ContentResolver cr = getContext().getContentResolver();
+        long cal = call.getLong("calendarId", 0L), a = call.getLong("start", 0L), z = call.getLong("end", 0L);
+        String title = call.getString("title", ""), desc = call.getString("desc", ""), loc = call.getString("loc", "");
+        Uri u = null;
+        Exception first = null;
+        // 先用完整欄位寫；有些手機的日曆資料庫會拒絕（SQLiteException），再用最少欄位重試一次
+        for (int attempt = 0; attempt < 2 && u == null; attempt++) {
+            try {
+                ContentValues v = new ContentValues();
+                v.put(CalendarContract.Events.CALENDAR_ID, cal);
+                v.put(CalendarContract.Events.TITLE, title);
+                v.put(CalendarContract.Events.DTSTART, a);
+                v.put(CalendarContract.Events.DTEND, z);
+                v.put(CalendarContract.Events.EVENT_TIMEZONE, attempt == 0 ? "Asia/Taipei" : java.util.TimeZone.getDefault().getID());
+                v.put(CalendarContract.Events.DESCRIPTION, desc);
+                v.put(CalendarContract.Events.EVENT_LOCATION, loc);
+                if (attempt == 0) v.put(CalendarContract.Events.HAS_ALARM, 1);
+                u = cr.insert(CalendarContract.Events.CONTENT_URI, v);
+            } catch (Exception e) {
+                if (first == null) first = e;
+            }
+        }
+        if (u == null) {
+            call.reject("寫入日曆失敗：" + (first == null ? "手機日曆沒有接受這筆行程" : first.toString()), "CALFAIL");
+            return;
+        }
+        long id = Long.parseLong(u.getLastPathSegment());
+        try { // 提醒寫不進去不影響行程本身
             ContentValues rv = new ContentValues();
             rv.put(CalendarContract.Reminders.EVENT_ID, id);
             rv.put(CalendarContract.Reminders.MINUTES, call.getInt("remind", 60));
             rv.put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT);
-            getContext().getContentResolver().insert(CalendarContract.Reminders.CONTENT_URI, rv);
-            JSObject r = new JSObject();
-            r.put("id", id);
-            call.resolve(r);
+            cr.insert(CalendarContract.Reminders.CONTENT_URI, rv);
+        } catch (Exception ignored) { }
+        JSObject r = new JSObject();
+        r.put("id", id);
+        call.resolve(r);
+    }
+
+    /** 備援：打開手機日曆 App 的「新增活動」畫面（已填好），師傅按儲存即可。不需要日曆權限。 */
+    @PluginMethod
+    public void openInsert(PluginCall call) {
+        try {
+            Intent i = new Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
+                .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, call.getLong("start", 0L))
+                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, call.getLong("end", 0L))
+                .putExtra(CalendarContract.Events.TITLE, call.getString("title", ""))
+                .putExtra(CalendarContract.Events.DESCRIPTION, call.getString("desc", ""))
+                .putExtra(CalendarContract.Events.EVENT_LOCATION, call.getString("loc", ""))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
         } catch (Exception e) {
-            String msg = e.getMessage();
-            call.reject("寫入日曆失敗：" + (msg == null ? e.getClass().getSimpleName() : msg));
+            call.reject("打不開日曆 App：" + e.toString());
         }
     }
 
