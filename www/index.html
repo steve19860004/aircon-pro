@@ -668,7 +668,9 @@ function bindInbox(){if(!INB())return;$('#ibscan').onclick=()=>scanInbox(true);
 /* ========== 日曆寫入：網站來的預約走網站後台，其他都直接寫手機上的 Google 日曆 ========== */
 const phoneCal=()=>isNative()&&!!INB();
 const calReady=()=>phoneCal();
-async function pickCalId(){if(DB.settings.calId)return DB.settings.calId;const j=await INB().listCalendars();const L=j.items||[];
+/* 選要寫入的日曆：存的日曆 ID 如果已經不在手機上（例如重裝後從備份還原），就重新挑 */
+async function pickCalId(){const j=await INB().listCalendars();const L=j.items||[];
+  if(DB.settings.calId&&L.some(x=>String(x.id)===String(DB.settings.calId)))return DB.settings.calId;
   const c=L.find(x=>x.google&&x.primary)||L.find(x=>x.google)||L[0];if(!c)throw new Error('手機上找不到可以寫入的日曆，請先在手機登入 Google 帳號並開啟日曆同步');
   DB.settings.calId=c.id;DB.settings.calName=c.account||c.name;save();return c.id}
 function localClashes(evs,a,z,buf){return evs.filter(e=>!e.allDay&&e.start<z+buf&&e.end>a-buf)}
@@ -683,7 +685,14 @@ async function calInsert(e,force,q){
   if(!force){const j=await P.findEvents({start:a-864e5,end:a+9*864e5});const evs=j.items||[];const c=localClashes(evs,a,z,buf);
     if(c.length){const f=x=>{const d=new Date(x);return String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0')+' '+d.toTimeString().slice(0,5)};
       return{ok:false,buffer:30,conflict:c.map(x=>({title:x.title,start:f(x.start),end:new Date(x.end).toTimeString().slice(0,5)})),next:localNextFree(evs,a,z-a,buf)}}}
-  await P.insertEvent({calendarId:calId,title:'【預約】'+e.title,desc:e.desc,loc:e.loc,start:a,end:z,remind:60});return{ok:true}}
+  const ev={title:'【預約】'+e.title,desc:e.desc,loc:e.loc,start:a,end:z,remind:60};
+  try{await P.insertEvent(Object.assign({calendarId:calId},ev))}
+  catch(err){/* 寫入失敗：換一個日曆再試一次（存的日曆可能被關掉同步或刪了） */
+    DB.settings.calId='';const id2=await pickCalId();if(String(id2)===String(calId))throw new Error(calErrMsg(err));
+    try{await P.insertEvent(Object.assign({calendarId:id2},ev))}catch(e2){throw new Error(calErrMsg(e2))}}
+  return{ok:true}}
+function calErrMsg(e){const m=String(e&&e.message||e||'');if(/權限|DENIED|permission/i.test(m))return'沒有日曆權限，請到手機「設定 → 應用程式 → 冷氣師傅助手 → 權限」打開「日曆」';
+  return m.replace(/[:：]\s*null$/,'')+'。請到 ⚙︎ 設定按「選擇要寫入的日曆」重選一次，並確認手機的 Google 日曆有開同步'}
 
 /* ========== 導覽 ========== */
 const TITLES={quotes:'報價單',survey:'現場勘查估價',care:'客戶保養提醒',codes:'故障碼查詢',diag:'聲音診斷',req:'客戶需求單',settings:'設定'};
@@ -1364,7 +1373,7 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.it
     if(q.slot&&q.slot.fromCustomer&&q.slot.date===dt&&q.slot.slot===$('#qqslot').value)L.push(`您預約的 ${dt.slice(5).replace('-','/')}（${dw}）${$('#qqslot').value} 我會準時過去，大約需要 ${A.hourText.replace('約 ','').replace('約','')}，有變動會先跟您聯絡。`);else
     L.push(`我可以 ${dt.slice(5).replace('-','/')}（${dw}）${$('#qqslot').value}過去，大約需要 ${A.hourText.replace('約 ','').replace('約','')}，這個時間方便嗎？`);
     $('#qqmsg').value=L.join('\n')};
-  drawItems();msg();$('#qqdate').onchange=()=>{q.slot={date:$('#qqdate').value,slot:$('#qqslot').value};save();msg()};$('#qqslot').onchange=$('#qqdate').onchange;
+  drawItems();msg();$('#qqdate').onchange=()=>{q.slot={date:$('#qqdate').value,slot:$('#qqslot').value};q.calNote='';save();msg()};$('#qqslot').onchange=$('#qqdate').onchange;
   $('#qqx').onclick=()=>{closeSheet();if(cur==='req')vReq()};
   if($('#qqsms'))$('#qqsms').onclick=()=>{q.status=q.status==='已成交'?q.status:'已回覆';q.reply=$('#qqmsg').value;save();location.href='sms:'+String(o.phone).replace(/[^\d+]/g,'')+'?body='+encodeURIComponent($('#qqmsg').value)};
   const setR=async st=>{try{const j=await api('status',{id:q.rid,status:st},true);if(!j.ok)throw new Error(j.error);q.rstatus=st;save();toast(st==='已確認'?'已確認，日曆上的預約改成綠色':'已取消，日曆上的預約已刪除');openReq(q)}catch(e){toast('更新失敗：'+e.message)}};
@@ -1375,7 +1384,7 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);if(!q.sel)q.sel=A.it
   if($('#qqcal'))$('#qqcal').onclick=async()=>{const dt=$('#qqdate').value,tm=slotHHMM($('#qqslot').value);if(!dt)return toast('請先選日期');
     if(!calReady())return toast('排進日曆要在 App（APK）裡使用');
     if(!await askC(`把 ${o.name||'客戶'} 排在 ${dt} ${tm}？`))return;try{const r=await bookCal(q,dt,tm,jobHours(q,dt,tm,A));if(!r.ok)return;
-      q.cal=r.date+' '+r.time;q.slot={date:r.date,slot:r.time};if(!DB.reqs.includes(q))DB.reqs.push(q);save();toast('已排進 Google 日曆');openReq(q)}catch(e){toast('排程失敗：'+e.message)}};
+      q.cal=r.date+' '+r.time;q.calNote='';q.slot={date:r.date,slot:r.time};if(!DB.reqs.includes(q))DB.reqs.push(q);save();toast('已排進 Google 日曆');openReq(q)}catch(e){toast('排程失敗：'+e.message)}};
   if($('#qqnav'))$('#qqnav').onclick=()=>{const u=navUrl(o.addr);if(isNative())location.href=u;else window.open(u,'_blank')};/* App 內交給 Android 開 Google 地圖 App */
   if($('#qqcancel'))$('#qqcancel').onclick=async()=>{if(await askC('取消這筆預約？Google 日曆上的預約會一起刪掉。'))setR('已取消')};
   if($('#qqph')){const box=$('#qqph');q.photos.forEach(async(id,i)=>{try{if(!PHOTO_CACHE[id]){const j=await api('photo',{id});if(!j.ok)throw 0;PHOTO_CACHE[id]=j.data}
