@@ -58,7 +58,7 @@ jobs:
           KS_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
         run: |
           if [ -z "$KS_B64" ]; then
-            echo "::error::缺少簽署金鑰 Secret（SIGNING_KEYSTORE_B64）。請到 repo 的 Settings → Secrets and variables → Actions 設定四個 Secret（跟 LINE AI 回覆同一套）後再重跑。"
+            echo "::error::缺少簽署金鑰 Secret（SIGNING_KEYSTORE_B64）。請到 repo 的 Settings → Secrets and variables → Actions 設定四個 Secret後再重跑。"
             exit 1
           fi
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
@@ -96,7 +96,7 @@ jobs:
           BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
           "$ANDROID_HOME/build-tools/$BT/apksigner" verify --verbose --print-certs aircon-pro.apk > sig.txt 2>&1 || { cat sig.txt; echo "簽章驗證失敗"; exit 1; }
           cat sig.txt
-          grep -qi "3703785fa8434f1a534fc758c8d9bfac1b76e4ee52f2b9fb195195956d367bd8" sig.txt || { echo "簽章不是共用金鑰，停止"; exit 1; }
+          grep -qi "c597ec4b184726d42712938f3f68037fd53170cfd7a7cd230b52ce208032bc22" sig.txt || { echo "簽章不是固定金鑰，停止"; exit 1; }
           grep -q "Verified using v1 scheme (JAR signing): true" sig.txt || { echo "沒有 v1 簽章，停止"; exit 1; }
 
       - uses: actions/upload-artifact@v4
