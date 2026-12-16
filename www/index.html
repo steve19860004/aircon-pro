@@ -570,7 +570,7 @@ async function scanRecs(){const P=INB(),f=DB.settings.inboxFolder;if(!P||!f||!f.
   I.recDiag={t:Date.now(),total:j.total||0,newest:j.newest||[]};
   for(const x of j.items||[]){if(x.modified>fresh){busy++;continue}/* 還在錄（檔案剛改過），下次再收，免得收到一半的檔 */
     if(!x.modified){const w=recMeta(x.name).when;if(w&&w.getTime()<since)continue}/* 系統讀不到修改時間：用檔名上的日期 */
-    max=Math.max(max,x.modified||0);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid]){old++;const r0=I.recs.find(r=>r.sid===sid);if(r0)r0.uri=x.uri;/* 用目前資料夾的權限重新指向，舊資料夾的權限可能已經沒了 */continue}I.seen[sid]='rec';
+    max=Math.max(max,x.modified||0);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid]){old++;const r0=I.recs.find(r=>r.sid===sid);if(r0){r0.uri=x.uri;recWhen(r0)}/* 用目前資料夾的權限重新指向，舊資料夾的權限可能已經沒了 */continue}I.seen[sid]='rec';
     const m=recMeta(x.name);I.recs.push({sid,uri:x.uri,name:x.name,size:x.size,when:m.when?m.when.getTime():x.modified,who:m.who,phone:m.phone,st:'new'});n++}
   I.recSince=max;I.recs=I.recs.slice(-100);I.recScan={t:Date.now(),found:(j.items||[]).length,added:n,old,busy};return n}
 /* 重新掃描：最近 3 天的錄音重新看一次（之前看過、但清單裡已經沒有的會再收進來；已整理成需求單的不會重複） */
@@ -581,11 +581,17 @@ async function rescanRecs(){const I=inb();const keep=new Set(I.recs.filter(r=>r.
 function recMime(name,mime){const e=(String(name).match(/\.(\w+)$/)||[])[1]||'';const M={m4a:'audio/mp4',mp4:'audio/mp4',aac:'audio/aac',mp3:'audio/mp3',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',amr:'audio/amr',awb:'audio/amr-wb','3gp':'audio/3gpp',flac:'audio/flac'};
   return M[e.toLowerCase()]||(/^audio\//.test(mime||'')?mime:'audio/mpeg')}
 /* 錄音整理結果 → 需求單；不是報修就標記略過 */
-function recCtx(rec){return`電話時間 ${fmtTs(rec.when)}${rec.who?'，通訊錄名稱：'+rec.who:''}${rec.phone?'，對方電話：'+rec.phone:''}`}
+/* 錄音的通話時間：舊版存成無效時間的，改用檔名上的日期 */
+function recWhen(rec){if(rec.when&&!isNaN(new Date(rec.when).getTime()))return rec.when;const m=recMeta(rec.name||'').when;const t=m?m.getTime():Date.now();rec.when=t;return t}
+function recCtx(rec){return`電話時間 ${fmtTs(recWhen(rec))}${rec.who?'，通訊錄名稱：'+rec.who:''}${rec.phone?'，對方電話：'+rec.phone:''}`}
 function recToReq(rec,ai){const tr=String(ai.transcript||'').trim();rec.tr=tr;
   if(ai.is_repair===false||/非報修/.test(ai.problem||'')||!looksRepair(tr+' '+(ai.problem||'')+' '+(ai.service_type||''))){rec.st='skip';rec.note='不是報修電話';return null}
-  const r=mergeParse(RepairParser.parse(tr,new Date(rec.when)),ai);
-  const q=addInboxReq(r,`【通話錄音 ${fmtTs(rec.when)} ${rec.who||rec.phone}】\n${tr}`,'通話錄音',rec.sid,{name:rec.who,phone:rec.phone});
+  const base=new Date(recWhen(rec)),rule=RepairParser.parse(tr,base),r=mergeParse(rule,ai);
+  /* 「明天」「後天」「下禮拜三」這類相對日期，用通話日期自己算，比 AI 換算可靠 */
+  if(rule.date&&r.date!==rule.date){const rel=/今天|今晚|明天|明早|明晚|後天|禮拜|星期|週[一二三四五六日天]|周[一二三四五六日天]/.test(tr);
+    const d=Date.parse(r.date+'T00:00:00+08:00'),far=isNaN(d)||d<base.getTime()-864e5||d>base.getTime()+120*864e5;
+    if(rel||far){r.assumptions=(r.assumptions||[]).concat(`日期依通話日 ${ymd(base)} 換算為 ${rule.date}（AI 原本給 ${r.date||'空白'}）`);r.date=rule.date;if(rule.start_time&&!r.start_time)r.start_time=rule.start_time}}
+  const q=addInboxReq(r,`【通話錄音 ${fmtTs(recWhen(rec))} ${rec.who||rec.phone}】\n${tr}`,'通話錄音',rec.sid,{name:rec.who,phone:rec.phone});
   rec.st='done';if(q)rec.qid=q.id;return q}
 function aiCheck(){if(!(DB.settings.geminiKey||'').trim())throw new Error('錄音轉文字要用 Gemini，請先到 ⚙︎ 設定填金鑰');
   if(aiLeft()<=0)throw new Error('今天的 AI 整理次數用完了（⚙︎ 設定可以調上限）')}
@@ -607,7 +613,7 @@ async function processRecsBatch(){aiCheck();const all=inb().recs.filter(r=>r.st=
   pick.forEach(r=>r.st='busy');const parts=[];
   try{inb().ai.n++;
     const list=pick.map((r,i)=>`第 ${i+1} 通：${recCtx(r)}`).join('\n');
-    parts.push({text:`你是台灣冷氣師傅的助理。附件依序是 ${pick.length} 通電話錄音：\n${list}\n請逐通聽寫並抓出排行程需要的資料。相對日期（明天、下禮拜三）以該通電話的日期換算成實際日期；沒說的欄位留空字串或空陣列，不要自己編。只回傳 JSON 陣列，每通一個物件，欄位：index 第幾通（從 1 開始）；is_repair 是否跟冷氣報修、清洗、安裝有關（true/false）；transcript 逐字稿（不是報修的只寫一句摘要；太長只保留跟報修有關的部分，最多 400 字）；${PARSE_FIELDS}。`});
+    parts.push({text:`你是台灣冷氣師傅的助理。今天是 ${ymd()}。附件依序是 ${pick.length} 通電話錄音：\n${list}\n請逐通聽寫並抓出排行程需要的資料。相對日期（明天、下禮拜三）以該通電話的日期換算成實際日期；沒說的欄位留空字串或空陣列，不要自己編。只回傳 JSON 陣列，每通一個物件，欄位：index 第幾通（從 1 開始）；is_repair 是否跟冷氣報修、清洗、安裝有關（true/false）；transcript 逐字稿（不是報修的只寫一句摘要；太長只保留跟報修有關的部分，最多 400 字）；${PARSE_FIELDS}。`});
     files.forEach((a,i)=>{parts.push({text:`第 ${i+1} 通：`});parts.push({inline_data:{mime_type:a.mime,data:a.b64}})});
     const t=await gemini(parts,{responseMimeType:'application/json',temperature:0.1});
     let arr;try{arr=JSON.parse(t.replace(/^```(json)?|```$/g,'').trim())}catch(e){throw new Error('AI 回傳的格式看不懂，請再試一次')}
