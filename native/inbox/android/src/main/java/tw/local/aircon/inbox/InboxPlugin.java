@@ -301,7 +301,7 @@ public class InboxPlugin extends Plugin {
             v.put(CalendarContract.Events.EVENT_TIMEZONE, "Asia/Taipei");
             v.put(CalendarContract.Events.HAS_ALARM, 1);
             Uri u = getContext().getContentResolver().insert(CalendarContract.Events.CONTENT_URI, v);
-            if (u == null) { call.reject("寫入日曆失敗"); return; }
+            if (u == null) { call.reject("寫入日曆失敗：手機日曆沒有接受這筆行程"); return; }
             long id = Long.parseLong(u.getLastPathSegment());
             ContentValues rv = new ContentValues();
             rv.put(CalendarContract.Reminders.EVENT_ID, id);
@@ -311,7 +311,10 @@ public class InboxPlugin extends Plugin {
             JSObject r = new JSObject();
             r.put("id", id);
             call.resolve(r);
-        } catch (Exception e) { call.reject("寫入日曆失敗：" + e.getMessage()); }
+        } catch (Exception e) {
+            String msg = e.getMessage();
+            call.reject("寫入日曆失敗：" + (msg == null ? e.getClass().getSimpleName() : msg));
+        }
     }
 
     // ---------- LINE AI 回覆轉來的訊息 ----------
