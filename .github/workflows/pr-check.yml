@@ -53,17 +53,34 @@ jobs:
       - name: Sync
         run: npx cap sync android
 
-      - name: Build (fixed signing key so updates keep your data)
+      - name: Signing key (shared key from Secrets, same as the other apps)
+        env:
+          KS_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
         run: |
-          # 明確指定用 repo 裡的固定金鑰簽章（之前放在 ~/.android 沒被 Gradle 用到，每次都換新金鑰，無法覆蓋安裝）
+          if [ -z "$KS_B64" ]; then
+            echo "::error::缺少簽署金鑰 Secret（SIGNING_KEYSTORE_B64）。請到 repo 的 Settings → Secrets and variables → Actions 設定四個 Secret（跟 LINE AI 回覆同一套）後再重跑。"
+            exit 1
+          fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+
+      - name: Build (fixed signing key so updates keep your data)
+        env:
+          SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/release.keystore
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          # 用跟其他 App 一樣的正式金鑰簽章（v1＋v2 都簽，vivo 等安裝器比較不會挑剔），每一版都能覆蓋安裝
           cat >> android/app/build.gradle <<'EOF'
           android {
               signingConfigs {
                   fixed {
-                      storeFile rootProject.file('../aircon-debug.keystore')
-                      storePassword 'android'
-                      keyAlias 'androiddebugkey'
-                      keyPassword 'android'
+                      storeFile file(System.getenv('SIGNING_KEYSTORE_FILE'))
+                      storePassword System.getenv('SIGNING_STORE_PASSWORD')
+                      keyAlias System.getenv('SIGNING_KEY_ALIAS')
+                      keyPassword System.getenv('SIGNING_KEY_PASSWORD')
+                      enableV1Signing true
+                      enableV2Signing true
                   }
               }
               buildTypes { debug { signingConfig signingConfigs.fixed } }
@@ -77,8 +94,10 @@ jobs:
       - name: Check signing key (must be the fixed key, or updates can't install over the old app)
         run: |
           BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
-          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs aircon-pro.apk | tee sig.txt
-          grep -qi "70631a969249baec0a5dcbca751215eaf39e39b64e96d8313c673daaee7ffb3a" sig.txt || { echo "簽章不是固定金鑰，停止"; exit 1; }
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --verbose --print-certs aircon-pro.apk > sig.txt 2>&1 || { cat sig.txt; echo "簽章驗證失敗"; exit 1; }
+          cat sig.txt
+          grep -qi "3703785fa8434f1a534fc758c8d9bfac1b76e4ee52f2b9fb195195956d367bd8" sig.txt || { echo "簽章不是共用金鑰，停止"; exit 1; }
+          grep -q "Verified using v1 scheme (JAR signing): true" sig.txt || { echo "沒有 v1 簽章，停止"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
