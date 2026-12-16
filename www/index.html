@@ -570,7 +570,7 @@ async function scanRecs(){const P=INB(),f=DB.settings.inboxFolder;if(!P||!f||!f.
   I.recDiag={t:Date.now(),total:j.total||0,newest:j.newest||[]};
   for(const x of j.items||[]){if(x.modified>fresh){busy++;continue}/* 還在錄（檔案剛改過），下次再收，免得收到一半的檔 */
     if(!x.modified){const w=recMeta(x.name).when;if(w&&w.getTime()<since)continue}/* 系統讀不到修改時間：用檔名上的日期 */
-    max=Math.max(max,x.modified||0);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid]){old++;continue}I.seen[sid]='rec';
+    max=Math.max(max,x.modified||0);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid]){old++;const r0=I.recs.find(r=>r.sid===sid);if(r0)r0.uri=x.uri;/* 用目前資料夾的權限重新指向，舊資料夾的權限可能已經沒了 */continue}I.seen[sid]='rec';
     const m=recMeta(x.name);I.recs.push({sid,uri:x.uri,name:x.name,size:x.size,when:m.when?m.when.getTime():x.modified,who:m.who,phone:m.phone,st:'new'});n++}
   I.recSince=max;I.recs=I.recs.slice(-100);I.recScan={t:Date.now(),found:(j.items||[]).length,added:n,old,busy};return n}
 /* 重新掃描：最近 3 天的錄音重新看一次（之前看過、但清單裡已經沒有的會再收進來；已整理成需求單的不會重複） */
@@ -589,18 +589,23 @@ function recToReq(rec,ai){const tr=String(ai.transcript||'').trim();rec.tr=tr;
   rec.st='done';if(q)rec.qid=q.id;return q}
 function aiCheck(){if(!(DB.settings.geminiKey||'').trim())throw new Error('錄音轉文字要用 Gemini，請先到 ⚙︎ 設定填金鑰');
   if(aiLeft()<=0)throw new Error('今天的 AI 整理次數用完了（⚙︎ 設定可以調上限）')}
+/* 讀錄音檔：讀不到（舊資料夾權限沒了、檔案刪了）的標成略過並寫原因，不要卡住其他錄音 */
+async function readRec(r){try{return await INB().readFile({uri:r.uri})}catch(e){const m=String(e.message||e);
+  if(/Permission|ACTION_OPEN_DOCUMENT|FileNotFound|No such file|not found|權限/i.test(m)){r.st='skip';r.note='讀不到檔案（原本資料夾的權限沒了或檔案已刪除），可改選包含它的資料夾後按「重新掃描」';return null}throw e}}
 /* 單通錄音（用 1 次額度） */
 async function processRec(rec){aiCheck();
   if(rec.size>18*1024*1024){rec.st='skip';rec.note='檔案超過 18MB';return null}
-  rec.st='busy';const a=await INB().readFile({uri:rec.uri});a.mime=recMime(rec.name,a.mime);inb().ai.n++;
+  const a=await readRec(rec);if(!a)throw new Error(rec.note);rec.st='busy';a.mime=recMime(rec.name,a.mime);inb().ai.n++;
   const ctx=`（${recCtx(rec)}。「明天」「下禮拜」等相對日期請以這通電話的日期換算。如果這通電話跟冷氣報修、清洗、安裝都無關，problem 請填「非報修」。）`;
   return recToReq(rec,await aiParse(ctx,a))}
 /* 多通錄音合併成一次 AI 請求（整批只用 1 次額度），總大小上限 18MB、最多 10 通 */
 async function processRecsBatch(){aiCheck();const all=inb().recs.filter(r=>r.st==='new').sort((a,b)=>a.when-b.when);const pick=[];let tot=0;
-  for(const r of all){if(r.size>18*1024*1024){r.st='skip';r.note='檔案超過 18MB';continue}if(tot+r.size>18*1024*1024||pick.length>=10)break;pick.push(r);tot+=r.size}
+  const files=[];
+  for(const r of all){if(r.size>18*1024*1024){r.st='skip';r.note='檔案超過 18MB';continue}if(tot+r.size>18*1024*1024||pick.length>=10)break;
+    const a=await readRec(r);if(!a)continue;a.mime=recMime(r.name,a.mime);pick.push(r);files.push(a);tot+=r.size}
   if(!pick.length)return[];
   pick.forEach(r=>r.st='busy');const parts=[];
-  try{const files=[];for(const r of pick){const a=await INB().readFile({uri:r.uri});a.mime=recMime(r.name,a.mime);files.push(a)}inb().ai.n++;
+  try{inb().ai.n++;
     const list=pick.map((r,i)=>`第 ${i+1} 通：${recCtx(r)}`).join('\n');
     parts.push({text:`你是台灣冷氣師傅的助理。附件依序是 ${pick.length} 通電話錄音：\n${list}\n請逐通聽寫並抓出排行程需要的資料。相對日期（明天、下禮拜三）以該通電話的日期換算成實際日期；沒說的欄位留空字串或空陣列，不要自己編。只回傳 JSON 陣列，每通一個物件，欄位：index 第幾通（從 1 開始）；is_repair 是否跟冷氣報修、清洗、安裝有關（true/false）；transcript 逐字稿（不是報修的只寫一句摘要；太長只保留跟報修有關的部分，最多 400 字）；${PARSE_FIELDS}。`});
     files.forEach((a,i)=>{parts.push({text:`第 ${i+1} 通：`});parts.push({inline_data:{mime_type:a.mime,data:a.b64}})});
