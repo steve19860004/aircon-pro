@@ -70,7 +70,7 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          # 用跟其他 App 一樣的正式金鑰簽章（v1＋v2 都簽，vivo 等安裝器比較不會挑剔），每一版都能覆蓋安裝
+          # 用跟其他 App 一樣的正式金鑰簽章（v2 簽章，跟 LINE AI 回覆一樣），每一版都能覆蓋安裝
           cat >> android/app/build.gradle <<'EOF'
           android {
               signingConfigs {
@@ -79,7 +79,6 @@ jobs:
                       storePassword System.getenv('SIGNING_STORE_PASSWORD')
                       keyAlias System.getenv('SIGNING_KEY_ALIAS')
                       keyPassword System.getenv('SIGNING_KEY_PASSWORD')
-                      enableV1Signing true
                       enableV2Signing true
                   }
               }
@@ -97,7 +96,6 @@ jobs:
           "$ANDROID_HOME/build-tools/$BT/apksigner" verify --verbose --print-certs aircon-pro.apk > sig.txt 2>&1 || { cat sig.txt; echo "簽章驗證失敗"; exit 1; }
           cat sig.txt
           grep -qi "c597ec4b184726d42712938f3f68037fd53170cfd7a7cd230b52ce208032bc22" sig.txt || { echo "簽章不是固定金鑰，停止"; exit 1; }
-          grep -q "Verified using v1 scheme (JAR signing): true" sig.txt || { echo "沒有 v1 簽章，停止"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
