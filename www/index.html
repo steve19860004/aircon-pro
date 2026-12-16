@@ -529,11 +529,15 @@ const SPAM_RE=/驗證碼|認證碼|OTP|密碼|退訂|優惠|折扣碼|廣告|中
 function looksRepair(text){return REPAIR_RE.test(text||'')&&!SPAM_RE.test(text||'')}
 function inb(){if(!DB.inbox)DB.inbox={seen:{},recs:[],ai:{d:'',n:0}};return DB.inbox}
 function aiLeft(){const I=inb(),cap=Math.max(0,parseInt(DB.settings.inboxAiCap,10)||3);if(I.ai.d!==ymd())I.ai={d:ymd(),n:0};return cap-I.ai.n}
-function fmtTs(t){const d=new Date(t);return ymd(d)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+function fmtTs(t){const d=new Date(t);if(isNaN(d.getTime()))return'時間不明';return ymd(d)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 /* 錄音檔名：CALL_20261204_091709_陳巧貞.m4a、0928088827_20261202_221745.m4a … */
-function recMeta(name){const n=String(name||'').replace(/\.\w+$/,'');let m=n.match(/(\d{8})[_-](\d{6})/);
-  const when=m?new Date(`${m[1].slice(0,4)}-${m[1].slice(4,6)}-${m[1].slice(6,8)}T${m[2].slice(0,2)}:${m[2].slice(2,4)}:00+08:00`):null;
-  const rest=n.replace(/^CALL[_-]?/i,'').replace(/\d{8}[_-]\d{6}/,'').replace(/^[_-]+|[_-]+$/g,'').replace(/[_-]{2,}/g,'_');
+function recMeta(name){const n=String(name||'').replace(/\.\w+$/,'');
+  /* 日期要是完整的 8 位數（前後不能黏著別的數字），不然「0978701752_20261216_150241」會把電話號碼後 8 碼當成日期 */
+  const m=n.match(/(?:^|\D)((?:19|20)\d{6})[_-](\d{6})(?!\d)/);
+  let when=m?new Date(`${m[1].slice(0,4)}-${m[1].slice(4,6)}-${m[1].slice(6,8)}T${m[2].slice(0,2)}:${m[2].slice(2,4)}:00+08:00`):null;
+  if(when&&isNaN(when.getTime()))when=null;
+  const dt=m?m[0].slice(m[0].length-(m[1].length+1+m[2].length)):null;
+  const rest=(dt?n.replace(dt,''):n).replace(/^CALL[_-]?/i,'').replace(/^[_-]+|[_-]+$/g,'').replace(/[_-]{2,}/g,'_');
   const phone=(rest.match(/^\+?\d[\d-]{6,}$/)||[])[0]||'';return{when,who:phone?'':rest,phone}}
 function addInboxReq(r,raw,src,sid,extra={}){const I=inb();if(DB.reqs.some(q=>q.sid===sid))return null;
   const q=parsedToReq(r,raw);q.sid=sid;q.o.src=src;if(!q.o.name&&extra.name)q.o.name=extra.name;if(!q.o.phone&&extra.phone)q.o.phone=extra.phone;
@@ -562,10 +566,15 @@ async function scanLine(out){const P=INB();if(!P||!DB.settings.inboxLine)return;
   I.lineSince=max}
 async function scanRecs(){const P=INB(),f=DB.settings.inboxFolder;if(!P||!f||!f.uri)return 0;const I=inb();
   const since=I.recSince||Date.now()-2*864e5;const j=await P.listFolder({uri:f.uri,since});let n=0,max=since;const fresh=Date.now()-90e3;
-  for(const x of j.items||[]){if(x.modified>fresh)continue;/* 還在錄（檔案剛改過），下次再收，免得收到一半的檔 */
-    max=Math.max(max,x.modified);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid])continue;I.seen[sid]='rec';
+  let old=0,busy=0;
+  for(const x of j.items||[]){if(x.modified>fresh){busy++;continue}/* 還在錄（檔案剛改過），下次再收，免得收到一半的檔 */
+    max=Math.max(max,x.modified);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid]){old++;continue}I.seen[sid]='rec';
     const m=recMeta(x.name);I.recs.push({sid,uri:x.uri,name:x.name,size:x.size,when:m.when?m.when.getTime():x.modified,who:m.who,phone:m.phone,st:'new'});n++}
-  I.recSince=max;I.recs=I.recs.slice(-100);I.recScan={t:Date.now(),found:(j.items||[]).length,added:n};return n}
+  I.recSince=max;I.recs=I.recs.slice(-100);I.recScan={t:Date.now(),found:(j.items||[]).length,added:n,old,busy};return n}
+/* 重新掃描：最近 3 天的錄音重新看一次（之前看過、但清單裡已經沒有的會再收進來；已整理成需求單的不會重複） */
+async function rescanRecs(){const I=inb();const keep=new Set(I.recs.filter(r=>r.st!=='skip').map(r=>r.sid));
+  for(const k of Object.keys(I.seen))if(k.startsWith('rec:')&&!keep.has(k))delete I.seen[k];
+  I.recs=I.recs.filter(r=>r.st!=='skip');I.recSince=Date.now()-3*864e5;I.recErr=null;return scanRecs()}
 /* 錄音的 mime：系統給的不準時（例如 audio/x-m4a、application/octet-stream）照副檔名改成 Gemini 看得懂的 */
 function recMime(name,mime){const e=(String(name).match(/\.(\w+)$/)||[])[1]||'';const M={m4a:'audio/mp4',mp4:'audio/mp4',aac:'audio/aac',mp3:'audio/mp3',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',amr:'audio/amr',awb:'audio/amr-wb','3gp':'audio/3gpp',flac:'audio/flac'};
   return M[e.toLowerCase()]||(/^audio\//.test(mime||'')?mime:'audio/mpeg')}
@@ -613,10 +622,13 @@ async function scanInbox(manual){if(SCANNING||!INB())return;SCANNING=true;const 
     if(got.length)toast(`收到 ${got.length} 筆新報修${booked?'，已排進日曆 '+booked+' 筆':''}`);else if(manual)toast(errs[0]||'沒有新的報修');
   }finally{SCANNING=false;if(cur==='req')vReq()}}
 function recStatusHtml(){const s=DB.settings,I=inb();if(!s.inboxFolder||!s.inboxFolder.uri)return'';const sc=I.recScan;
-  let h=`<div class="muted">🎙️ 錄音資料夾「${esc(s.inboxFolder.name||'')}」：`+(sc?`${esc(fmtTs(sc.t))} 檢查過，新錄音 ${sc.added} 個`:'還沒檢查過')+
+  let h=`<div class="muted">🎙️ 錄音資料夾「${esc(s.inboxFolder.name||'')}」：`+(sc?`${esc(fmtTs(sc.t))} 檢查過，資料夾裡新的錄音檔 ${sc.found} 個，收進來 ${sc.added} 個`+(sc.old?`（${sc.old} 個之前看過）`:'')+(sc.busy?`（${sc.busy} 個還在錄，等一下再收）`:''):'還沒檢查過')+
     (I.recs.some(r=>r.st==='new')?`，等待整理 ${I.recs.filter(r=>r.st==='new').length} 個`:'')+`。</div>`;
   if(I.recErr)h+=`<div style="color:#c0392b">⚠️ 錄音沒收進來：${esc(I.recErr.m)}（${esc(fmtTs(I.recErr.t))}）</div>`;
   if(!(s.geminiKey||'').trim())h+=`<div style="color:#c0392b">⚠️ 錄音要用 Gemini 轉文字，請先到 ⚙︎ 設定填金鑰</div>`;
+  const sk=I.recs.filter(r=>r.st==='skip').slice(-5).reverse();
+  if(sk.length)h+=`<details style="margin-top:4px"><summary class="muted">最近略過的錄音（${sk.length}）</summary>${sk.map(r=>`<div class="item"><div class="grow"><div class="t">${esc(r.who||r.phone||r.name)}</div><div class="muted">${esc(fmtTs(r.when))} · ${esc(r.note||'已略過')}</div></div><button class="btn s g" data-recback="${esc(r.sid)}">放回待整理</button></div>`).join('')}</details>`;
+  h+=`<div class="btns"><button class="btn g s grow" id="ibrescan">重新掃描最近 3 天的錄音</button></div>`;
   return h}
 function inboxHtml(){if(!INB())return'';const s=DB.settings,I=inb(),recs=I.recs.filter(r=>r.st==='new'||r.st==='busy').slice().reverse();
   const on=[s.inboxSms&&'簡訊',s.inboxLine&&'LINE',s.inboxFolder&&s.inboxFolder.uri&&'通話錄音'].filter(Boolean);
@@ -628,6 +640,8 @@ function inboxHtml(){if(!INB())return'';const s=DB.settings,I=inb(),recs=I.recs.
    <div class="btns"><button class="btn ok grow" id="ibbatch">全部合併整理（用 1 次額度）</button></div>
    ${recs.slice(0,15).map(r=>`<div class="item"><div class="grow"><div class="t">${esc(r.who||r.phone||r.name)}</div><div class="muted">${esc(fmtTs(r.when))} · ${Math.round(r.size/1024)} KB</div></div>${r.st==='busy'?'<span class="tag pri">整理中…</span>':`<button class="btn s" data-rec="${esc(r.sid)}">整理</button><button class="btn s g" data-recx="${esc(r.sid)}" style="margin-left:4px">略過</button>`}</div>`).join('')}`:''}</div>`}
 function bindInbox(){if(!INB())return;$('#ibscan').onclick=()=>scanInbox(true);
+  if($('#ibrescan'))$('#ibrescan').onclick=async()=>{try{const n=await rescanRecs();save();toast(n?`重新收進 ${n} 個錄音`:'最近 3 天沒有新的錄音檔（看狀態列的數字）')}catch(e){inb().recErr={t:Date.now(),m:e.message};save();toast(e.message)}vReq()};
+  document.querySelectorAll('[data-recback]').forEach(b=>b.onclick=()=>{const r=inb().recs.find(x=>x.sid===b.dataset.recback);if(r){r.st='new';r.note='';save();vReq()}});
   if($('#ibbatch'))$('#ibbatch').onclick=async()=>{const b=$('#ibbatch');b.disabled=true;const t0=Date.now();const tick=setInterval(()=>b.textContent=`合併整理中…（已等 ${Math.round((Date.now()-t0)/1000)} 秒）`,1000);
     try{const got=await processRecsBatch();for(const q of got)await autoSchedule(q);inb().lastBatch=ymd();save();const n=got.filter(q=>q.cal).length;toast(got.length?`整理出 ${got.length} 筆報修${n?'，已排進日曆 '+n+' 筆':''}`:'這批都不是報修電話')}
     catch(e){inb().recErr={t:Date.now(),m:e.message};save();toast(e.message)}finally{clearInterval(tick);vReq()}};
