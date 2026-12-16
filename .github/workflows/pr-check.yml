@@ -85,9 +85,17 @@ jobs:
               buildTypes { debug { signingConfig signingConfigs.fixed } }
           }
           EOF
+          # Maven Central 常回 429（太多請求）：改走 Google 的 Maven Central 鏡像，失敗再重試一次
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'EOF'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def fix = { rh -> rh.withType(MavenArtifactRepository).configureEach { r -> def u = r.url.toString(); if (u.contains('repo.maven.apache.org') || u.contains('repo1.maven.org')) r.url = mirror } }
+          settingsEvaluated { s -> fix(s.pluginManagement.repositories); fix(s.dependencyResolutionManagement.repositories) }
+          allprojects { fix(buildscript.repositories); fix(repositories) }
+          EOF
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon || { sleep 30; ./gradlew assembleDebug --no-daemon; }
           cp app/build/outputs/apk/debug/app-debug.apk ../aircon-pro.apk
 
       - name: Check signing key (must be the fixed key, or updates can't install over the old app)
