@@ -35,6 +35,7 @@ import java.io.InputStream;
  *    不需要「所有檔案存取」權限），之後列出新錄音、讀檔送去轉文字
  * 3. 手機日曆：listCalendars / findEvents / insertEvent（直接寫進手機上同步的 Google 日曆）
  * 4. lineMessages：讀「LINE AI 回覆」訊息備份裡的報修訊息
+ * 5. saveLineAiIndex：把客戶摘要存到 App 私有資料夾，給 LineAiCustomerProvider 回答「LINE AI 回覆」的查詢
  */
 @CapacitorPlugin(
     name = "Inbox",
@@ -370,6 +371,23 @@ public class InboxPlugin extends Plugin {
                 call.resolve(r);
             } catch (Exception e) {
                 call.reject("讀不到 LINE AI 回覆的備份：" + e.getMessage(), "LINEAI");
+            }
+        }).start();
+    }
+
+    // ---------- 給 LINE AI 回覆的客戶摘要 ----------
+    @PluginMethod
+    public void saveLineAiIndex(PluginCall call) {
+        final String json = call.getString("json", "[]");
+        new Thread(() -> {
+            try {
+                java.io.File f = new java.io.File(getContext().getFilesDir(), LineAiCustomerProvider.FILE);
+                java.io.File tmp = new java.io.File(getContext().getFilesDir(), LineAiCustomerProvider.FILE + ".tmp");
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(tmp)) { o.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+                if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f); }
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("存客戶摘要失敗：" + e.getMessage());
             }
         }).start();
     }

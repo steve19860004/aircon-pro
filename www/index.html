@@ -156,7 +156,7 @@ const GEMINI_DEF='gemini-3.5-flash-lite';
 const OLD_V2={s1:3500,s2:4300,s3:5500,s4:6500,s5:7500,s6:9000,w1:1200,w2:1300,w3:1500,w4:1700,w5:2500,wash:2000,washD:3500,washW:2500};
 function defaults(){return{
   settings:{company:'',master:'',phone:'',line:'',address:'',taxId:'',bank:'',terms:'本報價有效期限 30 天。\n安裝後保固 1 年（人為損壞除外）。',
-    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',promoPP:'1000,2000,1500',promoStart:'2026-12-09',promoEnd:'2027-01-31',model:GEMINI_DEF,careMonths:12,inboxSms:false,inboxLine:false,inboxFolder:null,inboxAutoRec:true,inboxHour:19,inboxAiCap:3,autoCal:true,calId:'',calName:'',
+    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',promoPP:'1000,2000,1500',promoStart:'2026-12-09',promoEnd:'2027-01-31',model:GEMINI_DEF,careMonths:12,inboxSms:false,inboxLine:false,shareLineAi:true,inboxFolder:null,inboxAutoRec:true,inboxHour:19,inboxAiCap:3,autoCal:true,calId:'',calName:'',
     careMsg:'{客戶}您好，我是{公司}{師傅}。您{位置}的冷氣上次保養是 {上次}，已經快一年了，建議清洗保養，維持冷房效能和空氣品質。需要預約請直接回覆我，謝謝！'},
   prices:PRICE_DEF.map(x=>Object.assign({},x)),
   priceVer:PRICE_VER,quotes:[],customers:[],codes:[],reports:[],reqs:[]};}
@@ -174,7 +174,17 @@ const IDB={db:null,open(){return new Promise((res,rej)=>{try{const r=indexedDB.o
   set(k,v){return new Promise((res,rej)=>{const r=this.tx('readwrite').put(v,k);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}};
 let saveT=null;
 function save(){clearTimeout(saveT);saveT=setTimeout(saveNow,250)}
-async function saveNow(){if(IDB.db){try{await IDB.set('db',JSON.parse(JSON.stringify(DB)));return}catch(e){toast('儲存失敗：'+e.message);return}}
+/* 給「LINE AI 回覆」的客戶摘要：存檔後交給原生程式，由它只開放給 LINE AI 回覆查（不含電話、完整地址） */
+let lineAiT=null;
+function lineAiIndex(){if(DB.settings.shareLineAi===false)return[];
+  return DB.customers.filter(c=>c.name).map(c=>{const a=String(c.addr||'');const area=(a.match(/^(.{2,3}?[市縣])?(.{1,4}?[區鄉鎮市])/)||[])[0]||'';
+    const us=(c.units||[]).map(u=>{const nm=[u.loc,u.brand,u.model].filter(Boolean).join(' ')||'冷氣';const nx=unitNext(u);
+      return nm+(u.last?`（上次保養 ${u.last}${nx?'，建議下次 '+nx:''}）`:u.install?`（安裝 ${u.install}）`:'')});
+    const reps=(DB.reports||[]).filter(r=>(r.cid&&r.cid===c.id)||r.cName===c.name).filter(r=>r.date).sort((x,y)=>x.date<y.date?-1:1);
+    return{n:c.name,t:`${c.name}${area?'（'+area+'）':''}是老客戶${us.length?'，冷氣 '+us.length+' 台：'+us.join('；'):''}${reps.length?'。最近一次：'+reps[reps.length-1].date+' '+(reps[reps.length-1].type||'施工'):''}。`}})}
+function pushLineAi(){const P=INB();if(!P||!P.saveLineAiIndex)return;clearTimeout(lineAiT);
+  lineAiT=setTimeout(()=>{try{P.saveLineAiIndex({json:JSON.stringify(lineAiIndex())}).catch(()=>{})}catch(e){}},1500)}
+async function saveNow(){pushLineAi();if(IDB.db){try{await IDB.set('db',JSON.parse(JSON.stringify(DB)));return}catch(e){toast('儲存失敗：'+e.message);return}}
   try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){toast('儲存失敗（空間不足？照片太多可先刪除）')}}
 async function initStore(){try{await IDB.open();const v=await IDB.get('db');if(v){DB=fromSaved(v)}else{await IDB.set('db',JSON.parse(JSON.stringify(DB)))}
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}}catch(e){IDB.db=null}}
@@ -1091,7 +1101,8 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   ${priceGroups().map(([g,list])=>`<h3>${esc(g)}</h3>`+list.map(p=>{const i=DB.prices.indexOf(p);const d=PRICE_DEF.find(x=>x.k===p.k);return`<div class="row" style="margin-top:6px"><div style="flex:2;font-size:14px">${esc(p.n)}<div class="muted" style="font-size:12px">${esc(d&&d.r||'')}${d&&num(p.p)!==d.p?' · 建議 '+d.p.toLocaleString():''}</div></div><div><input data-p="${i}" type="number" inputmode="decimal" value="${esc(p.p)}"></div></div>`}).join('')).join('')}</div>
   ${INB()?`<div class="card"><h2>📥 自動收件匣與排程</h2><div class="muted">打開「需求單」時自動檢查新的報修，抓到日期就排進 Google 日曆（附導航連結），撞期的會留著讓你確認。資料只在這支手機和你的日曆裡。</div>
    <label class="chk"><input type="checkbox" data-sb="inboxSms" ${s.inboxSms?'checked':''}>看簡訊（第一次會要「簡訊」權限）</label>
-   <label class="chk"><input type="checkbox" data-sb="inboxLine" ${s.inboxLine?'checked':''}>看 LINE（讀「LINE AI 回覆」的訊息備份，要先在它的 ⑦ 打開「讓冷氣師傅助手讀取報修訊息」）</label>
+   <label class="chk"><input type="checkbox" data-sb="inboxLine" ${s.inboxLine?'checked':''}>看 LINE（讀「LINE AI 回覆」的訊息備份，要先在它的「🔗 連接其他 App」打開冷氣師傅助手）</label>
+   <label class="chk"><input type="checkbox" data-sb="shareLineAi" ${s.shareLineAi!==false?'checked':''}>讓「LINE AI 回覆」擬稿時參考客戶資料（客戶名稱、地區、每台冷氣與保養日期；不含電話和完整地址，只給這支手機上的 LINE AI 回覆讀）</label>
    <label>通話錄音資料夾</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder">${s.inboxFolder&&s.inboxFolder.uri?'已選：'+esc(s.inboxFolder.name)+'（重選）':'選擇錄音資料夾'}</button></div>
    <div class="muted">選手機「錄音機」存通話錄音的資料夾（檔名像 CALL_20261204_091709_陳先生）。小米通常在 MIUI/sound_recorder/call_rec，vivo／iQOO 通常在 Recordings 底下的 Call 或 Record。</div>
    <label class="chk"><input type="checkbox" data-sb="inboxAutoRec" ${s.inboxAutoRec?'checked':''}>每天自動整理錄音一次（當天的錄音合併送出，只用 1 次額度）</label>
@@ -1419,7 +1430,7 @@ editQuote=function(q,isNew){_origEdit(q,isNew);['qimg','qpdf','qrcpt'].forEach(i
 
 /* Android 返回鍵 */
 if(plug('App'))plug('App').addListener('backButton',()=>{if($('#sheet').classList.contains('open'))closeSheet();else if(cur!=='quotes')go('quotes');else plug('App').exitApp()});
-initStore().then(()=>go('quotes'));
+initStore().then(()=>{go('quotes');pushLineAi()});
 </script>
 </body>
 </html>

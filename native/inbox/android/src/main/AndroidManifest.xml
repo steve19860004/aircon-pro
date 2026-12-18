@@ -7,4 +7,11 @@
     <queries>
         <package android:name="tw.local.lineai" />
     </queries>
+    <application>
+        <!-- 讓「LINE AI 回覆」擬稿時查客戶摘要（程式裡只允許 tw.local.lineai） -->
+        <provider
+            android:name="tw.local.aircon.inbox.LineAiCustomerProvider"
+            android:authorities="tw.local.aircon.lineai"
+            android:exported="true" />
+    </application>
 </manifest>
