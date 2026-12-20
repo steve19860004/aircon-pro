@@ -187,7 +187,7 @@ function photoB64(id) {
   const b = f.getBlob(); return 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes());
 }
 function setStatus(id, status) {
-  const ok = ['已預約', '待確認', '待報價', '待約時間', '已確認', '已取消', '已完成', '新需求'];
+  const ok = ['已預約', '待確認', '待報價', '已報價', '待約時間', '已確認', '已取消', '已完成', '新需求'];
   if (ok.indexOf(status) < 0) return { ok: false, error: '狀態不對' };
   const sh = sheet(), rows = sh.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {

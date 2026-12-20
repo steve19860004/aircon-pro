@@ -1237,9 +1237,16 @@ async function api(action,params={},post){const u=DB.settings.apiUrl.trim();
 let SYNC_INFO='';
 async function syncRemote(silent){if(!apiOn())return 0;try{const j=await api('list',{since:0});if(!j.ok)throw new Error(j.error);let n=0;
   j.items.forEach(it=>{let q=DB.reqs.find(x=>x.rid===it.id);
-    if(q){q.rstatus=it.status;if(it.slot)q.slot=Object.assign(q.slot||{},{date:it.slot.date,slot:it.slot.time,fromCustomer:true})}
+    if(q){if(q.rsPending&&it.status==='待報價')q.rstatus=q.rsPending;else{q.rstatus=it.status;delete q.rsPending}if(it.slot)q.slot=Object.assign(q.slot||{},{date:it.slot.date,slot:it.slot.time,fromCustomer:true})}
     else{n++;const dt=new Date(it.at);DB.reqs.push({id:uid(),rid:it.id,remote:true,got:ymd(dt),o:Object.assign({svc:[],d:{}},it.data),status:'新需求',rstatus:it.status,photos:it.photos||[],slot:it.slot?{date:it.slot.date,slot:it.slot.time,fromCustomer:true}:null})}});
-  save();SYNC_INFO=`上次同步 ${new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}，網站共 ${j.items.length} 筆`;if(!silent)toast(n?`同步完成：${n} 筆新案子`:'沒有新案子');return n}catch(e){SYNC_INFO='同步失敗：'+(e.message==='Failed to fetch'?'連不到後台，請檢查網路或後台網址':e.message);if(!silent)toast(SYNC_INFO);return 0}}
+  save();SYNC_INFO=`上次同步 ${new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}，網站共 ${j.items.length} 筆`;if(!silent)toast(n?`同步完成：${n} 筆新案子`:'沒有新案子');pushPending();return n}catch(e){SYNC_INFO='同步失敗：'+(e.message==='Failed to fetch'?'連不到後台，請檢查網路或後台網址':e.message);if(!silent)toast(SYNC_INFO);return 0}}
+/* 回覆報價後，把網站後台的狀態改成「已報價」；沒網路或後台還沒更新時先記著，下次同步再補 */
+function markQuoted(q){if(!q||!q.remote||!q.rid||q.rstatus!=='待報價')return;q.rstatus='已報價';q.rsPending='已報價';save();pushPending()}
+let PUSHING=false,PUSH_HINT=false;
+async function pushPending(){if(PUSHING||!apiOn())return;PUSHING=true;try{for(const q of DB.reqs.filter(x=>x.rsPending&&x.rid)){
+  try{const j=await api('status',{id:q.rid,status:q.rsPending},true);if(j.ok){delete q.rsPending;save()}
+    else if(/狀態不對/.test(j.error||'')){if(!PUSH_HINT){PUSH_HINT=true;toast('後台還不認得「已報價」：請照教學頁說明更新後台程式，App 會自動補上')}break}}
+  catch(e){break}}}finally{PUSHING=false}}
 const PHOTO_CACHE={};
 function openPhoto(src){const d=document.createElement('div');d.className='sheet open';d.style.zIndex=45;d.style.alignItems='center';d.innerHTML=`<img src="${src}" style="max-width:100%;max-height:92vh;border-radius:8px">`;d.onclick=()=>d.remove();document.body.appendChild(d)}
 function formLink(){const s=DB.settings,p=new URLSearchParams();if(s.company)p.set('n',s.company);if(s.master)p.set('m',s.master);if(s.phone)p.set('t',s.phone);if(s.line)p.set('l',s.line);if(apiOn())p.set('api',s.apiUrl.trim());p.set('wp',[P('wash'),P('washD'),P('washW')].join(','));if(s.promoPP&&s.promoEnd){p.set('pp',s.promoPP);if(s.promoStart)p.set('pf',s.promoStart);p.set('pe',s.promoEnd)}const q=p.toString();return FORM_URL+(q?'?'+q:'')}
@@ -1393,7 +1400,7 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);
     $('#qqmsg').value=L.join('\n')};
   drawItems();msg();$('#qqdate').onchange=()=>{q.slot={date:$('#qqdate').value,slot:$('#qqslot').value};q.calNote='';save();msg()};$('#qqslot').onchange=$('#qqdate').onchange;
   $('#qqx').onclick=()=>{closeSheet();if(cur==='req')vReq()};
-  if($('#qqsms'))$('#qqsms').onclick=()=>{q.status=q.status==='已成交'?q.status:'已回覆';q.reply=$('#qqmsg').value;save();location.href='sms:'+String(o.phone).replace(/[^\d+]/g,'')+'?body='+encodeURIComponent($('#qqmsg').value)};
+  if($('#qqsms'))$('#qqsms').onclick=()=>{q.status=q.status==='已成交'?q.status:'已回覆';q.reply=$('#qqmsg').value;save();markQuoted(q);location.href='sms:'+String(o.phone).replace(/[^\d+]/g,'')+'?body='+encodeURIComponent($('#qqmsg').value)};
   const setR=async st=>{try{const j=await api('status',{id:q.rid,status:st},true);if(!j.ok)throw new Error(j.error);q.rstatus=st;save();toast(st==='已確認'?'已確認，日曆上的預約改成綠色':'已取消，日曆上的預約已刪除');openReq(q)}catch(e){toast('更新失敗：'+e.message)}};
   if($('#qqok'))$('#qqok').onclick=()=>setR('已確認');
   if($('#qqbook'))$('#qqbook').onclick=async()=>{const dt=$('#qqdate').value,tm=$('#qqslot').value;if(!dt||!tm)return toast('請先選日期和時間');
@@ -1408,7 +1415,7 @@ function openReq(q){RQ=q;const o=q.o,d=o.d||{},A=analyze(o);
   if($('#qqcancel'))$('#qqcancel').onclick=async()=>{if(await askC('取消這筆預約？Google 日曆上的預約會一起刪掉。'))setR('已取消')};
   if($('#qqph')){const box=$('#qqph');q.photos.forEach(async(id,i)=>{try{if(!PHOTO_CACHE[id]){const j=await api('photo',{id});if(!j.ok)throw 0;PHOTO_CACHE[id]=j.data}
     const el=box.children[i];if(!el)return;const im=document.createElement('img');im.src=PHOTO_CACHE[id];im.onclick=()=>openPhoto(PHOTO_CACHE[id]);box.replaceChild(im,el)}catch(e){const el=box.children[i];if(el)el.textContent='載入失敗'}})}
-  $('#qqline').onclick=()=>{q.status=q.status==='已成交'?q.status:'已回覆';q.reply=$('#qqmsg').value;if(!DB.reqs.includes(q))DB.reqs.push(q);save();lineShare($('#qqmsg').value)};
+  $('#qqline').onclick=()=>{q.status=q.status==='已成交'?q.status:'已回覆';q.reply=$('#qqmsg').value;if(!DB.reqs.includes(q))DB.reqs.push(q);save();markQuoted(q);lineShare($('#qqmsg').value)};
   $('#qqcopy').onclick=async()=>{try{await navigator.clipboard.writeText($('#qqmsg').value);toast('已複製')}catch(e){toast('請長按文字框複製')}};
   if($('#qqtel'))$('#qqtel').onclick=()=>{location.href='tel:'+o.phone};
   $('#qqquote').onclick=()=>{q.status='已成交';save();const items=A.items.filter(i=>sel.has(i.k)).map(i=>({name:i.name,qty:i.qty,price:i.price}));
