@@ -1124,7 +1124,8 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   <div class="card"><h2>AI（故障碼、聲音診斷、錄音整理）</h2>${f('geminiKey','Gemini API 金鑰','password','AIza…')}${f('model','模型名稱（留空＝預設 '+GEMINI_DEF+'）')}
   <div class="muted">到 Google AI Studio 免費申請金鑰。金鑰只存在這支手機裡。</div><button class="btn g s" id="ktest" style="margin-top:8px">測試金鑰</button> <span id="kres" class="muted"></span></div>
   <div class="card"><h2>備份</h2><div class="muted">所有資料只存在這支手機。換手機或清除資料前請先備份。</div>
-  <div class="btns"><button class="btn grow" id="bk">匯出備份</button><button class="btn g grow" id="rs">從備份還原</button></div></div>
+  <div class="btns"><button class="btn grow" id="bk">匯出備份</button><button class="btn g grow" id="rs">從備份還原</button></div>
+  ${INB()?'<div class="btns"><button class="btn g grow" id="bbx">🛟 黑盒子（被系統關掉的紀錄）</button></div>':''}</div>
   <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.7 · 免 Root · 資料不上傳</div>`;
   $('#view').onchange=e=>{const t=e.target;if(t.dataset.sb===undefined)return;s[t.dataset.sb]=t.checked;save();
     if(t.checked&&t.dataset.sb==='inboxSms'&&INB())INB().readSms({since:Date.now(),limit:1}).then(()=>toast('已可以讀簡訊')).catch(err=>{s.inboxSms=false;save();t.checked=false;toast('沒有簡訊權限：'+err.message)})};
@@ -1144,6 +1145,7 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   $('#setupPaste').onclick=async()=>{try{const t=await navigator.clipboard.readText();if(t){$('#setupCode').value=t;importSetup(t)}else toast('剪貼簿是空的')}catch(e){toast('請在框框裡長按 → 貼上，再按匯入')}};
   $('#atest').onclick=async()=>{$('#ares').textContent='測試中…';try{const j=await api('list',{since:Date.now()});$('#ares').textContent=j.ok?'✓ 連線成功':'✗ '+j.error}catch(e){$('#ares').textContent='✗ '+e.message}};
   $('#ktest').onclick=async()=>{$('#kres').textContent='測試中…';try{const t=await gemini([{text:'只回覆「OK」兩個字'}]);$('#kres').textContent='✓ 可以使用（模型 '+DB.settings.model+'）'}catch(e){$('#kres').textContent='✗ '+e.message}};
+  if($('#bbx'))$('#bbx').onclick=()=>INB().blackbox().catch(()=>toast('這個版本還沒有黑盒子'));
   $('#bk').onclick=()=>{const j=JSON.stringify(Object.assign({},DB,{settings:Object.assign({},DB.settings,{geminiKey:''})}));shareFile(bytesToB64(new TextEncoder().encode(j)),'application/json','冷氣師傅助手備份-'+ymd()+'.json','備份檔')};
   $('#rs').onclick=()=>{const f=$('#jsonPick');f.value='';f.onchange=()=>{const file=f.files[0];if(!file)return;const rd=new FileReader();rd.onload=async()=>{try{const d=JSON.parse(rd.result);if(!d.settings||!Array.isArray(d.quotes))throw 0;
     if(!await askC(`備份內有 ${d.quotes.length} 張單據、${(d.customers||[]).length} 位客戶。還原會覆蓋目前資料，確定？`))return;const key=DB.settings.geminiKey;DB=fromSaved(d);if(!DB.settings.geminiKey)DB.settings.geminiKey=key;save();toast('已還原');vSettings()}catch(e){toast('檔案格式不對')}};rd.readAsText(file)};f.click()};

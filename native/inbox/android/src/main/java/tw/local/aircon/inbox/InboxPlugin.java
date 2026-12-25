@@ -46,6 +46,13 @@ import java.io.InputStream;
 )
 public class InboxPlugin extends Plugin {
 
+    // ---------- 黑盒子（被系統關掉的紀錄） ----------
+    @PluginMethod
+    public void blackbox(PluginCall call) {
+        tw.local.blackbox.BlackBox.open(getActivity());
+        call.resolve();
+    }
+
     // ---------- 簡訊 ----------
     @PluginMethod
     public void readSms(PluginCall call) {

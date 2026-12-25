@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [ main, blackbox ]   # blackbox＝測試分支：只編譯，不發佈
     paths-ignore: ['docs/**', 'README.md']
   workflow_dispatch:
 
@@ -108,11 +108,13 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 3
           name: aircon-pro-apk
           path: aircon-pro.apk
 
       - name: Release
         uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
         with:
           tag_name: v${{ env.APP_VER }}
           name: 冷氣師傅助手 v${{ env.APP_VER }}

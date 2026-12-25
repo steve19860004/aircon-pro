@@ -13,5 +13,16 @@
             android:name="tw.local.aircon.inbox.LineAiCustomerProvider"
             android:authorities="tw.local.aircon.lineai"
             android:exported="true" />
+        <!-- 黑盒子：記錄 App 什麼時候、為什麼被關掉（說明見 BlackBox.java） -->
+        <provider
+            android:name="tw.local.blackbox.BlackBox$Init"
+            android:authorities="${applicationId}.blackbox"
+            android:exported="false" />
+        <activity
+            android:name="tw.local.blackbox.BlackBox$Screen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:label="黑盒子"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
     </application>
 </manifest>
