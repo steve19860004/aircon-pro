@@ -601,7 +601,7 @@ public final class BlackBox {
             boolean a11y = false;
             for (String k : switches(this).keySet()) a11y |= k.startsWith("a|");
             text(g, "自動恢復：" + (on ? "開著" : "關著"), 16, fg, true);
-            text(g, on ? "開機後和每 15 分鐘檢查一次，被關掉就自己恢復；被強制停止時，由其他也打開自動恢復的 App 叫醒。\n要真的停用這個 App，請先關掉這個開關，不然它會被叫醒。"
+            text(g, on ? "開機後和大約每 15 分鐘檢查一次，被關掉就自己恢復；被強制停止時，由其他也打開自動恢復的 App 叫醒。\n要真的停用這個 App，請先關掉這個開關，不然它會被叫醒。"
                        : "打開後，App 或無障礙被系統關掉時會自己恢復。需要的項目請先開好再打開這個開關。", 14, sub, false);
             LinearLayout r1 = new LinearLayout(this); g.addView(r1);
             button(r1, on ? "關掉自動恢復" : "打開自動恢復", v -> { Guard.set(this, !on); if (!on) Guard.askNotify(this); render(); });

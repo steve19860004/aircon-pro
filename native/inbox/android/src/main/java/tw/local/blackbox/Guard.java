@@ -30,7 +30,7 @@ import java.util.Map;
 /**
  * 自動恢復與互相守護（要使用者自己打開才會運作，隨時可以關）。
  *
- * - 開機、更新後，以及每 15 分鐘檢查一次：原本開著的無障礙被關掉，就重新打開。
+ * - 開機、更新後，以及大約每 15 分鐘檢查一次：原本開著的無障礙被關掉，就重新打開。
  *   需要「寫入安全設定」授權（免 Root，用 Shizuku 或電腦給一次就好）；沒授權就跳通知請使用者自己開。
  * - 互相守護：同一位開發者的 App 若被強制停止，而且它自己也打開了自動恢復，就把它叫醒。
  *   被強制停止的 App 鬧鐘會全部失效，沒辦法自己醒來，只能靠別的 App。
@@ -42,7 +42,8 @@ public final class Guard {
 
     private Guard() {}
 
-    static final long EVERY = 15 * 60_000L;
+    /** Android 會自己把時間往後延最多 75%，所以實際大約 10～18 分鐘一次。 */
+    static final long EVERY = 10 * 60_000L;
 
     /** App 想在每次檢查前先做的事（例：百寶箱先把忘了還原的嚴格模式還原）。 */
     public static volatile Runnable beforeCheck;
@@ -159,7 +160,7 @@ public final class Guard {
         heal(c, false);
     }
 
-    /** 開機、更新、每 15 分鐘。 */
+    /** 開機、更新、大約每 15 分鐘。 */
     public static final class Tick extends BroadcastReceiver {
         @Override public void onReceive(Context c0, Intent i) {
             final Context c = c0.getApplicationContext();
@@ -194,12 +195,13 @@ public final class Guard {
             if (!sp.getBoolean("want_" + k, false)) continue;
             if (a11y && canWrite(c)) {
                 if (!budget(sp)) continue;
+                sp.edit().remove("stuckAt_" + k).apply();
                 if (writeA11y(c, new ComponentName(c.getPackageName(), cls), true)) BlackBox.note(c, "自動恢復：無障礙被關，已重新打開");
             } else tell(c, k, s.getValue(), a11y);
         }
     }
 
-    /** 清單裡有、但系統沒有真的連上（設定頁顯示「無法運作」）：連續兩次都這樣就關掉再開。 */
+    /** 清單裡有、但系統沒有真的連上（設定頁顯示「無法運作」）：超過 8 分鐘還是這樣，就關掉再開。剛恢復時本來就要幾秒才連得上，不算。 */
     private static void unstick(Context c, String k, String cls) {
         SharedPreferences sp = BlackBox.sp(c);
         boolean bound = false;
@@ -208,22 +210,23 @@ public final class Guard {
             ServiceInfo si = x.getResolveInfo() == null ? null : x.getResolveInfo().serviceInfo;
             if (si != null && si.packageName.equals(c.getPackageName()) && si.name.equals(cls)) { bound = true; break; }
         }
-        int n = bound ? 0 : sp.getInt("stuck_" + k, 0) + 1;
-        sp.edit().putInt("stuck_" + k, n).apply();
-        if (n < 2 || !canWrite(c) || !budget(sp)) return;
+        long now = System.currentTimeMillis(), since = sp.getLong("stuckAt_" + k, 0);
+        if (bound) { if (since != 0) sp.edit().remove("stuckAt_" + k).apply(); return; }
+        if (since == 0 || since > now) { sp.edit().putLong("stuckAt_" + k, now).apply(); return; }
+        if (now - since < 8 * 60_000L || !canWrite(c) || !budget(sp)) return;
         ComponentName id = new ComponentName(c.getPackageName(), cls);
         writeA11y(c, id, false);
         SystemClock.sleep(800);
         writeA11y(c, id, true);
-        sp.edit().putInt("stuck_" + k, 0).apply();
+        sp.edit().remove("stuckAt_" + k).apply();
         BlackBox.note(c, "自動恢復：無障礙卡住沒連上，已重新連線");
     }
 
-    /** 一小時最多修 6 次，避免跟手機系統一直互相開關。 */
+    /** 一小時最多修 10 次，避免跟手機系統一直互相開關。 */
     private static boolean budget(SharedPreferences sp) {
         long hour = System.currentTimeMillis() / 3600_000L;
         int n = sp.getLong("healHour", 0) == hour ? sp.getInt("healN", 0) : 0;
-        if (n >= 6) return false;
+        if (n >= 10) return false;
         sp.edit().putLong("healHour", hour).putInt("healN", n + 1).apply();
         return true;
     }
