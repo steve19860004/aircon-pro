@@ -6,7 +6,7 @@ on:
     paths-ignore: ['docs/**', 'README.md']
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -38,11 +38,15 @@ jobs:
           grep uses-permission $M
 
       - name: Version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          V=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").${{ github.run_number }}
+          # 測試包的版本碼跟最新正式版一樣：能覆蓋安裝現在的版本，下一個正式版也能再蓋回來
+          CODE=$(gh release view --json tagName --jq .tagName | sed 's/.*\.//')
+          V=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").$CODE-test${{ github.run_number }}
           echo "APP_VER=$V" >> $GITHUB_ENV
           G=android/app/build.gradle
-          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" $G
+          sed -i "s/versionCode 1$/versionCode $CODE/" $G
           sed -i "s/versionName \"1.0\"/versionName \"$V\"/" $G
           grep -n "version" $G
 
@@ -109,3 +113,10 @@ jobs:
         with:
           name: aircon-pro-pr-apk
           path: aircon-pro.apk
+
+      - name: 放進草稿 Release（不公開，只有自己看得到）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete pr-test --yes 2>/dev/null || true
+          gh release create pr-test --draft --prerelease --title "PR 測試包 $APP_VER" --notes "測試用，尚未公開。" aircon-pro.apk
