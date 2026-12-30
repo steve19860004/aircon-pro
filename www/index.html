@@ -587,7 +587,7 @@ async function scanLine(out){const P=INB();if(!P||!DB.settings.inboxLine)return;
 /* 不整理的對象（家人、朋友）：名稱完全相同，或電話號碼相同，就不送 AI */
 function skipWho(m){const l=String(DB.settings.inboxSkipWho||'').split(/[\n,，、;；]+/).map(x=>x.trim()).filter(Boolean),dg=x=>String(x||'').replace(/\D/g,'').replace(/^886/,'0'),nm=x=>String(x||'').replace(/[\s\u200d\ufe0f\p{Extended_Pictographic}]/gu,'').toLowerCase();
   return l.some(x=>(m.who&&nm(x)&&nm(x)===nm(m.who))||(m.phone&&dg(x).length>=7&&dg(x)===dg(m.phone)))}
-/* 錄音資料夾可以選三個：一般電話、LINE 通話、智慧代接（放在不同地方） */
+/* 錄音資料夾可以選三個：電話兩個（iQOO 可能存在 SmartAnswer 或 Call）、LINE 通話一個 */
 function recFolders(){const s=DB.settings,seen={};return[s.inboxFolder,s.inboxFolder2,s.inboxFolder3].filter(f=>f&&f.uri&&!seen[f.uri]&&(seen[f.uri]=1))}
 async function scanRecs(){const P=INB(),fs=recFolders();if(!P||!fs.length)return 0;const I=inb();if(!I.recSinceF)I.recSinceF={};
   let n=0,old=0,busy=0,found=0,total=0,newest=[];const fresh=Date.now()-90e3,errs=[];
@@ -1129,9 +1129,9 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
    <label class="chk"><input type="checkbox" data-sb="inboxLine" ${s.inboxLine?'checked':''}>看 LINE（讀「LINE AI 回覆」的訊息備份，要先在它的「🔗 連接其他 App」打開冷氣師傅助手）</label>
    <label class="chk"><input type="checkbox" data-sb="shareLineAi" ${s.shareLineAi!==false?'checked':''}>讓「LINE AI 回覆」擬稿時參考客戶資料（客戶名稱、地區、每台冷氣與保養日期；不含電話和完整地址，只給這支手機上的 LINE AI 回覆讀）</label>
    <label>一般電話的錄音資料夾</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder">${s.inboxFolder&&s.inboxFolder.uri?'已選：'+esc(s.inboxFolder.name)+'（重選）':'選擇錄音資料夾'}</button></div>
-   <label>智慧代接的錄音資料夾（沒有就不用選）</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder3">${s.inboxFolder3&&s.inboxFolder3.uri?'已選：'+esc(s.inboxFolder3.name)+'（重選）':'選擇錄音資料夾'}</button></div>
+   <label>第二個電話錄音資料夾（沒有就不用選）</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder3">${s.inboxFolder3&&s.inboxFolder3.uri?'已選：'+esc(s.inboxFolder3.name)+'（重選）':'選擇錄音資料夾'}</button></div>
    <label>LINE 通話的錄音資料夾</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder2">${s.inboxFolder2&&s.inboxFolder2.uri?'已選：'+esc(s.inboxFolder2.name)+'（重選）':'選擇錄音資料夾'}</button></div>
-   <div class="muted">選手機「錄音機」存通話錄音的資料夾（檔名像 CALL_20261204_091709_陳先生）。小米通常在 MIUI/sound_recorder/call_rec，「LINE 通話錄音」App 選它設定的錄音資料夾（例：下載／錄音）；vivo／iQOO 在 Recordings／Record 裡面：一般電話選 Call，智慧代接選 SmartAnswer。不要直接選外層的 Record，裡面會混到你自己的錄音。</div>
+   <div class="muted">選手機「錄音機」存通話錄音的資料夾（檔名像 CALL_20261204_091709_陳先生）。小米通常在 MIUI/sound_recorder/call_rec，「LINE 通話錄音」App 選它設定的錄音資料夾（例：下載／錄音）；vivo／iQOO 在 Recordings／Record 裡面，電話錄音可能存在 SmartAnswer 或 Call：到「錄音機」App 點最新一通電話看「檔案資訊」的位置，就選那一個；兩個都有新錄音就分別選。不要直接選外層的 Record，裡面會混到你自己的錄音。</div>
    <label class="chk"><input type="checkbox" data-sb="inboxAutoRec" ${s.inboxAutoRec?'checked':''}>每天自動整理錄音一次（當天的錄音合併送出，只用 1 次額度）</label>
    <label class="chk"><input type="checkbox" data-sb="inboxRecNow" ${s.inboxRecNow?'checked':''}>有新錄音就整理（打開 App 時檢查，每次用 1 次額度，受下面的上限限制）</label>
    ${f('inboxHour','幾點後自動整理（0–23）','number')}
