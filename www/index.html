@@ -156,7 +156,7 @@ const GEMINI_DEF='gemini-3.5-flash-lite';
 const OLD_V2={s1:3500,s2:4300,s3:5500,s4:6500,s5:7500,s6:9000,w1:1200,w2:1300,w3:1500,w4:1700,w5:2500,wash:2000,washD:3500,washW:2500};
 function defaults(){return{
   settings:{company:'',master:'',phone:'',line:'',address:'',taxId:'',bank:'',terms:'本報價有效期限 30 天。\n安裝後保固 1 年（人為損壞除外）。',
-    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',promoPP:'1000,2000,1500',promoStart:'2026-12-09',promoEnd:'2027-01-31',model:GEMINI_DEF,careMonths:12,inboxSms:false,inboxLine:false,shareLineAi:true,inboxFolder:null,inboxAutoRec:true,inboxHour:19,inboxAiCap:3,autoCal:true,calId:'',calName:'',
+    prefixE:'Q',prefixI:'INV',tax:0,geminiKey:'',apiUrl:'',apiKey:'',siteUrl:'',promoPP:'1000,2000,1500',promoStart:'2026-12-09',promoEnd:'2027-01-31',model:GEMINI_DEF,careMonths:12,inboxSms:false,inboxLine:false,shareLineAi:true,inboxFolder:null,inboxFolder2:null,inboxAutoRec:true,inboxHour:19,inboxAiCap:3,autoCal:true,calId:'',calName:'',
     careMsg:'{客戶}您好，我是{公司}{師傅}。您{位置}的冷氣上次保養是 {上次}，已經快一年了，建議清洗保養，維持冷房效能和空氣品質。需要預約請直接回覆我，謝謝！'},
   prices:PRICE_DEF.map(x=>Object.assign({},x)),
   priceVer:PRICE_VER,quotes:[],customers:[],codes:[],reports:[],reqs:[]};}
@@ -341,7 +341,10 @@ const RepairParser = (() => {
       if (!m[1]) notes.push(`「禮拜${m[2]}」推定為最近的一個`);
       return d;
     }
-    if ((m = t.match(new RegExp(`(${NUM})\\s*[號号日](?!碼)`)))) {
+    // 先拿掉門牌（中山路2號、三段5巷8號之1、12號3樓），不然「2號」會被當成 2 日
+    const noAddr = t.replace(new RegExp(`((?:路|街|大道|段|巷|弄)\\s*)(?:${NUM}\\s*[段巷弄]\\s*)*${NUM}(?:\\s*之\\s*${NUM})?\\s*[號号]`, 'g'), '$1')
+      .replace(new RegExp(`${NUM}\\s*[號号]\\s*(?:之\\s*${NUM}|${NUM}\\s*(?:樓|[Ff](?![a-z])))`, 'g'), '');
+    if ((m = noAddr.match(new RegExp(`(${NUM})\\s*[號号日](?!碼)`)))) {
       const da = cnNum(m[1]);
       if (da >= 1 && da <= 31) {
         let d = new Date(today.getFullYear(), today.getMonth(), da);
@@ -556,10 +559,12 @@ function recMeta(name){const n=String(name||'').replace(/\.\w+$/,'');
 function addInboxReq(r,raw,src,sid,extra={}){const I=inb();if(DB.reqs.some(q=>q.sid===sid))return null;
   const q=parsedToReq(r,raw);q.sid=sid;q.o.src=src;if(!q.o.name&&extra.name)q.o.name=extra.name;if(!q.o.phone&&extra.phone)q.o.phone=extra.phone;
   DB.reqs.push(q);I.seen[sid]=1;return q}
+/* 簡訊、LINE 是客人單方寫的，你還沒答應：先不排進日曆，留給師傅確認 */
+function oneSided(q){if(q.slot)q.slot.tentative=true}
 /* 自動排程：有日期就排；撞期或缺資料的留給師傅確認（q.calNote 會顯示原因） */
 async function autoSchedule(q){if(!DB.settings.autoCal||q.cal||q.remote)return;
   if(!q.slot||!q.slot.date){q.calNote='沒有抓到日期，請打開確認時間';return}
-  if(q.slot.tentative){q.calNote='電話裡提到這個時間，但沒聽到雙方都說好，請確認後再排';return}
+  if(q.slot.tentative){q.calNote=/錄音/.test(q.o.src||'')?'電話裡提到這個時間，但沒聽到雙方都說好，請確認後再排':'客人提到這個時間，你還沒答應，確認後再排';return}
   if(q.slot.date<ymd()){q.calNote='日期已經過了，請確認';return}
   if(!calReady()){q.calNote='還沒設定日曆（⚙︎ 設定 → 自動排進日曆）';return}
   const tm=slotHHMM(q.slot.slot);
@@ -571,27 +576,34 @@ async function scanSms(out){const P=INB();if(!P||!DB.settings.inboxSms)return;co
   const since=I.smsSince||Date.now()-3*864e5;const j=await P.readSms({since,limit:200});let max=since;
   for(const m of (j.items||[]).slice().reverse()){max=Math.max(max,m.date);const sid='sms:'+m.id;if(I.seen[sid])continue;I.seen[sid]=1;
     if(!looksRepair(m.body))continue;const r=RepairParser.parse(m.body,new Date(m.date));
-    const q=addInboxReq(r,`【簡訊 ${fmtTs(m.date)} ${m.from}】\n${m.body}`,'簡訊',sid,{phone:m.from});if(q)out.push(q)}
+    const q=addInboxReq(r,`【簡訊 ${fmtTs(m.date)} ${m.from}】\n${m.body}`,'簡訊',sid,{phone:m.from});if(q){oneSided(q);out.push(q)}}
   I.smsSince=max}
 /* LINE：讀「LINE AI 回覆」訊息備份裡的報修訊息（它那邊只會給有報修關鍵字的） */
 async function scanLine(out){const P=INB();if(!P||!DB.settings.inboxLine)return;const I=inb();
   const j=await P.lineMessages({since:I.lineSince||Date.now()-3*864e5});if(j.installed===false)throw new Error('這支手機沒有裝「LINE AI 回覆」');let max=I.lineSince||0;
   for(const m of (j.items||[]).slice().sort((a,b)=>a.time-b.time)){max=Math.max(max,m.time);const sid='line:'+m.time+':'+m.sender;if(I.seen[sid])continue;I.seen[sid]=1;if(!looksRepair(m.text))continue;
-    const r=RepairParser.parse(m.text,new Date(m.time));const q=addInboxReq(r,`【LINE ${fmtTs(m.time)} ${m.sender}】\n${m.text}`,'LINE',sid,{name:m.sender});if(q)out.push(q)}
+    const r=RepairParser.parse(m.text,new Date(m.time));const q=addInboxReq(r,`【LINE ${fmtTs(m.time)} ${m.sender}】\n${m.text}`,'LINE',sid,{name:m.sender});if(q){oneSided(q);out.push(q)}}
   I.lineSince=max}
-async function scanRecs(){const P=INB(),f=DB.settings.inboxFolder;if(!P||!f||!f.uri)return 0;const I=inb();
-  const since=I.recSince||Date.now()-2*864e5;const j=await P.listFolder({uri:f.uri,since});let n=0,max=since;const fresh=Date.now()-90e3;
-  let old=0,busy=0;
-  I.recDiag={t:Date.now(),total:j.total||0,newest:j.newest||[]};
-  for(const x of j.items||[]){if(x.modified>fresh){busy++;continue}/* 還在錄（檔案剛改過），下次再收，免得收到一半的檔 */
-    if(!x.modified){const w=recMeta(x.name).when;if(w&&w.getTime()<since)continue}/* 系統讀不到修改時間：用檔名上的日期 */
-    max=Math.max(max,x.modified||0);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid]){old++;const r0=I.recs.find(r=>r.sid===sid);if(r0){r0.uri=x.uri;recWhen(r0)}/* 用目前資料夾的權限重新指向，舊資料夾的權限可能已經沒了 */continue}I.seen[sid]='rec';
-    const m=recMeta(x.name);I.recs.push({sid,uri:x.uri,name:x.name,size:x.size,when:m.when?m.when.getTime():x.modified,who:m.who,phone:m.phone,app:m.app,st:'new'});n++}
-  I.recSince=max;I.recs=I.recs.slice(-100);I.recScan={t:Date.now(),found:(j.items||[]).length,added:n,old,busy};return n}
+/* 錄音資料夾可以選兩個：一般電話錄音、LINE 通話錄音（放在不同地方） */
+function recFolders(){const s=DB.settings,seen={};return[s.inboxFolder,s.inboxFolder2].filter(f=>f&&f.uri&&!seen[f.uri]&&(seen[f.uri]=1))}
+async function scanRecs(){const P=INB(),fs=recFolders();if(!P||!fs.length)return 0;const I=inb();if(!I.recSinceF)I.recSinceF={};
+  let n=0,old=0,busy=0,found=0,total=0,newest=[];const fresh=Date.now()-90e3,errs=[];
+  for(const f of fs){
+    const since=I.recSinceF[f.uri]||(f===DB.settings.inboxFolder&&I.recSince)||Date.now()-2*864e5;let j,max=since;
+    try{j=await P.listFolder({uri:f.uri,since})}catch(e){errs.push(`${f.name||'錄音資料夾'}：${e.message}`);continue}/* 一個資料夾讀不到，另一個照樣收 */
+    found+=(j.items||[]).length;total+=j.total||0;newest=newest.concat(j.newest||[]);
+    for(const x of j.items||[]){if(x.modified>fresh){busy++;continue}/* 還在錄（檔案剛改過），下次再收，免得收到一半的檔 */
+      if(!x.modified){const w=recMeta(x.name).when;if(w&&w.getTime()<since)continue}/* 系統讀不到修改時間：用檔名上的日期 */
+      max=Math.max(max,x.modified||0);const sid='rec:'+x.name+':'+x.size;if(I.seen[sid]){old++;const r0=I.recs.find(r=>r.sid===sid);if(r0){r0.uri=x.uri;recWhen(r0)}/* 用目前資料夾的權限重新指向，舊資料夾的權限可能已經沒了 */continue}I.seen[sid]='rec';
+      const m=recMeta(x.name);I.recs.push({sid,uri:x.uri,name:x.name,size:x.size,when:m.when?m.when.getTime():x.modified,who:m.who,phone:m.phone,app:m.app,st:'new'});n++}
+    I.recSinceF[f.uri]=max}
+  I.recDiag={t:Date.now(),total,newest:newest.sort((a,b)=>(b.modified||0)-(a.modified||0)).slice(0,10)};
+  I.recs=I.recs.slice(-100);I.recScan={t:Date.now(),found,added:n,old,busy};
+  if(errs.length)throw new Error(errs.join('；'));return n}
 /* 重新掃描：最近 3 天的錄音重新看一次（之前看過、但清單裡已經沒有的會再收進來；已整理成需求單的不會重複） */
 async function rescanRecs(){const I=inb();const keep=new Set(I.recs.filter(r=>r.st!=='skip').map(r=>r.sid));
   for(const k of Object.keys(I.seen))if(k.startsWith('rec:')&&!keep.has(k))delete I.seen[k];
-  I.recs=I.recs.filter(r=>r.st!=='skip');I.recSince=Date.now()-3*864e5;I.recErr=null;return scanRecs()}
+  I.recs=I.recs.filter(r=>r.st!=='skip');I.recSinceF={};recFolders().forEach(f=>I.recSinceF[f.uri]=Date.now()-3*864e5);I.recErr=null;return scanRecs()}
 /* 錄音的 mime：系統給的不準時（例如 audio/x-m4a、application/octet-stream）照副檔名改成 Gemini 看得懂的 */
 function recMime(name,mime){const e=(String(name).match(/\.(\w+)$/)||[])[1]||'';const M={m4a:'audio/mp4',mp4:'audio/mp4',aac:'audio/aac',mp3:'audio/mp3',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',amr:'audio/amr',awb:'audio/amr-wb','3gp':'audio/3gpp',flac:'audio/flac'};
   return M[e.toLowerCase()]||(/^audio\//.test(mime||'')?mime:'audio/mpeg')}
@@ -647,14 +659,14 @@ async function scanInbox(manual){if(SCANNING||!INB())return;SCANNING=true;const 
     try{await scanLine(got)}catch(e){errs.push('LINE：'+e.message)}
     const I=inb();let recErr='';
     try{await scanRecs()}catch(e){recErr=e.message;errs.push('錄音：'+e.message)}
-    if(!recErr&&dailyDue()&&I.recs.some(r=>r.st==='new')){try{got.push(...await processRecsBatch());I.lastBatch=ymd()}catch(e){recErr=e.message;errs.push('錄音：'+e.message)}}
-    if(DB.settings.inboxFolder&&DB.settings.inboxFolder.uri)I.recErr=recErr?{t:Date.now(),m:recErr}:null;
+    if(dailyDue()&&I.recs.some(r=>r.st==='new')){try{got.push(...await processRecsBatch());I.lastBatch=ymd()}catch(e){recErr=e.message;errs.push('錄音：'+e.message)}}
+    if(recFolders().length)I.recErr=recErr?{t:Date.now(),m:recErr}:null;
     for(const q of got)await autoSchedule(q);
     save();const booked=got.filter(q=>q.cal).length;
     if(got.length)toast(`收到 ${got.length} 筆新報修${booked?'，已排進日曆 '+booked+' 筆':''}`);else if(manual)toast(errs[0]||'沒有新的報修');
   }finally{SCANNING=false;if(cur==='req')vReq()}}
-function recStatusHtml(){const s=DB.settings,I=inb();if(!s.inboxFolder||!s.inboxFolder.uri)return'';const sc=I.recScan;
-  let h=`<div class="muted">🎙️ 錄音資料夾「${esc(s.inboxFolder.name||'')}」：`+(sc?`${esc(fmtTs(sc.t))} 檢查過，資料夾裡新的錄音檔 ${sc.found} 個，收進來 ${sc.added} 個`+(sc.old?`（${sc.old} 個之前看過）`:'')+(sc.busy?`（${sc.busy} 個還在錄，等一下再收）`:''):'還沒檢查過')+
+function recStatusHtml(){const s=DB.settings,I=inb();if(!recFolders().length)return'';const sc=I.recScan;
+  let h=`<div class="muted">🎙️ 錄音資料夾「${esc(recFolders().map(f=>f.name||'').join('、'))}」：`+(sc?`${esc(fmtTs(sc.t))} 檢查過，資料夾裡新的錄音檔 ${sc.found} 個，收進來 ${sc.added} 個`+(sc.old?`（${sc.old} 個之前看過）`:'')+(sc.busy?`（${sc.busy} 個還在錄，等一下再收）`:''):'還沒檢查過')+
     (I.recs.some(r=>r.st==='new')?`，等待整理 ${I.recs.filter(r=>r.st==='new').length} 個`:'')+`。</div>`;
   if(I.recErr)h+=`<div style="color:#c0392b">⚠️ 錄音沒收進來：${esc(I.recErr.m)}（${esc(fmtTs(I.recErr.t))}）</div>`;
   if(!(s.geminiKey||'').trim())h+=`<div style="color:#c0392b">⚠️ 錄音要用 Gemini 轉文字，請先到 ⚙︎ 設定填金鑰</div>`;
@@ -664,7 +676,7 @@ function recStatusHtml(){const s=DB.settings,I=inb();if(!s.inboxFolder||!s.inbox
   h+=`<div class="btns"><button class="btn g s grow" id="ibrescan">重新掃描最近 3 天的錄音</button></div>`;
   return h}
 function inboxHtml(){if(!INB())return'';const s=DB.settings,I=inb(),recs=I.recs.filter(r=>r.st==='new'||r.st==='busy').slice().reverse();
-  const on=[s.inboxSms&&'簡訊',s.inboxLine&&'LINE',s.inboxFolder&&s.inboxFolder.uri&&'通話錄音'].filter(Boolean);
+  const on=[s.inboxSms&&'簡訊',s.inboxLine&&'LINE',recFolders().length&&'通話錄音'].filter(Boolean);
   return`<div class="card"><h2 style="margin-bottom:4px">📥 自動收件匣</h2>
    <div class="muted">${on.length?'正在看：'+on.join('、')+'。打開這頁會自動檢查，抓到時間就'+(s.autoCal?'直接排進日曆':'等你按排程'):'到 ⚙︎ 設定打開「自動收件匣」，選要看簡訊、LINE、通話錄音哪些。'}</div>
    ${recStatusHtml()}
@@ -1112,7 +1124,8 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
    <label class="chk"><input type="checkbox" data-sb="inboxSms" ${s.inboxSms?'checked':''}>看簡訊（第一次會要「簡訊」權限）</label>
    <label class="chk"><input type="checkbox" data-sb="inboxLine" ${s.inboxLine?'checked':''}>看 LINE（讀「LINE AI 回覆」的訊息備份，要先在它的「🔗 連接其他 App」打開冷氣師傅助手）</label>
    <label class="chk"><input type="checkbox" data-sb="shareLineAi" ${s.shareLineAi!==false?'checked':''}>讓「LINE AI 回覆」擬稿時參考客戶資料（客戶名稱、地區、每台冷氣與保養日期；不含電話和完整地址，只給這支手機上的 LINE AI 回覆讀）</label>
-   <label>通話錄音資料夾</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder">${s.inboxFolder&&s.inboxFolder.uri?'已選：'+esc(s.inboxFolder.name)+'（重選）':'選擇錄音資料夾'}</button></div>
+   <label>一般電話的錄音資料夾</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder">${s.inboxFolder&&s.inboxFolder.uri?'已選：'+esc(s.inboxFolder.name)+'（重選）':'選擇錄音資料夾'}</button></div>
+   <label>LINE 通話的錄音資料夾</label><div class="btns" style="margin-top:0"><button class="btn g grow" id="ibfolder2">${s.inboxFolder2&&s.inboxFolder2.uri?'已選：'+esc(s.inboxFolder2.name)+'（重選）':'選擇錄音資料夾'}</button></div>
    <div class="muted">選手機「錄音機」存通話錄音的資料夾（檔名像 CALL_20261204_091709_陳先生）。小米通常在 MIUI/sound_recorder/call_rec，「LINE 通話錄音」App 選它設定的錄音資料夾（例：下載／錄音）；vivo／iQOO 通常在 Recordings 底下的 Call 或 Record。</div>
    <label class="chk"><input type="checkbox" data-sb="inboxAutoRec" ${s.inboxAutoRec?'checked':''}>每天自動整理錄音一次（當天的錄音合併送出，只用 1 次額度）</label>
    <label class="chk"><input type="checkbox" data-sb="inboxRecNow" ${s.inboxRecNow?'checked':''}>有新錄音就整理（打開 App 時檢查，每次用 1 次額度，受下面的上限限制）</label>
@@ -1138,8 +1151,8 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.7 · 免 Root · 資料不上傳</div>`;
   $('#view').onchange=e=>{const t=e.target;if(t.dataset.sb===undefined)return;s[t.dataset.sb]=t.checked;save();
     if(t.checked&&t.dataset.sb==='inboxSms'&&INB())INB().readSms({since:Date.now(),limit:1}).then(()=>toast('已可以讀簡訊')).catch(err=>{s.inboxSms=false;save();t.checked=false;toast('沒有簡訊權限：'+err.message)})};
-  if($('#ibfolder'))$('#ibfolder').onclick=async()=>{try{const r=await INB().pickFolder();s.inboxFolder={uri:r.uri,name:r.name};inb().recSince=0;save();
-    const j=await INB().listFolder({uri:r.uri,since:Date.now()-7*864e5});toast(`已選 ${r.name}，裡面讀得到 ${j.total||0} 個檔案，最近 7 天有 ${(j.items||[]).length} 個錄音檔`);inb().recSince=Date.now()-2*864e5;save();vSettings()}catch(e){if(e.code!=='CANCEL')toast(e.message)}};
+  [['#ibfolder','inboxFolder'],['#ibfolder2','inboxFolder2']].forEach(([id,key])=>{if($(id))$(id).onclick=async()=>{try{const r=await INB().pickFolder();s[key]={uri:r.uri,name:r.name};const I=inb();(I.recSinceF=I.recSinceF||{})[r.uri]=Date.now()-2*864e5;save();
+    const j=await INB().listFolder({uri:r.uri,since:Date.now()-7*864e5});toast(`已選 ${r.name}，裡面讀得到 ${j.total||0} 個檔案，最近 7 天有 ${(j.items||[]).length} 個錄音檔`);vSettings()}catch(e){if(e.code!=='CANCEL')toast(e.message)}}});
   if($('#ibcal'))$('#ibcal').onclick=async()=>{try{const j=await INB().listCalendars();const L=j.items||[];if(!L.length)return toast('手機上找不到可以寫入的日曆');
     const box=$('#ibcalres');box.innerHTML='<br>'+L.map(c=>`<label class="chk"><input type="radio" name="calpick" value="${c.id}" ${String(s.calId)===String(c.id)?'checked':''}>${esc(c.name)}${c.account&&c.account!==c.name?'（'+esc(c.account)+'）':''}</label>`).join('');
     box.querySelectorAll('input').forEach(i=>i.onchange=()=>{const c=L.find(x=>String(x.id)===i.value);s.calId=c.id;s.calName=c.account||c.name;save();toast('之後會寫進：'+c.name)})}catch(e){toast(e.message)}};
