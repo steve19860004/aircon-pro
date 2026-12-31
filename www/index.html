@@ -1089,7 +1089,8 @@ function vDiag(){
   </div>
   <div class="muted" id="vstat" style="margin-top:6px">請選影片或按「載入示範」先試看</div>
   <input type="file" id="vfile" accept="video/*" style="display:none">
-  <div id="vres"></div></div>
+  <div id="vres"></div>
+  <div id="vhist" style="margin-top:10px"></div></div>
   <div class="warnbox">這是輔助參考，不能取代儀表量測（壓力、電流、溫差）。AI 判讀需要先在設定填 Gemini 金鑰。</div>`;
   $('#drec').onclick=()=>REC?stopRec():startRec();if(LAST)showDiag();
   $('#vmHvac').onclick=()=>{VDIAG.mode='hvac';vDiag()};
@@ -1098,6 +1099,7 @@ function vDiag(){
   $('#vfile').onchange=e=>{const f=e.target.files&&e.target.files[0];if(f)analyzeVideoFile(f)};
   $('#vdemo').onclick=()=>loadVideoDemo(VDIAG.mode);
   if(VDIAG.bins.length)renderVideoDiag();
+  renderVideoHist();
 }
 async function startRec(){
   try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
@@ -1159,7 +1161,23 @@ function drawSpec(cv,sp){const r=cv.getBoundingClientRect(),dpr=window.devicePix
   x.fillStyle='#c62f2f';sp.top.forEach(p=>{const X=lx(p.f),Y=H-14-(p.db-mn)/(mx-mn)*(H-22);x.beginPath();x.arc(X,Y,3,0,7);x.fill()})}
 
 /* ========== 影片雙軌分析（整合自影音雙軌診斷器） ========== */
+const VHIST_KEY='acpro_vdiag_hist';
 const VDIAG={mode:'hvac',url:'',name:'',dur:0,bins:[],events:[],sens:1.9,gap:0.9,ai:'',isDemo:false,demoT:0};
+function getVHist(){try{return JSON.parse(localStorage.getItem(VHIST_KEY)||'[]')}catch(_){return[]}}
+function saveVHist(list){try{localStorage.setItem(VHIST_KEY,JSON.stringify(list.slice(0,20)))}catch(_){}}
+function renderVideoHist(){
+  const box=$('#vhist');if(!box)return;
+  const list=getVHist();
+  if(!list.length){box.innerHTML='';return}
+  box.innerHTML=`<h3 style="margin:6px 0">📁 已存的診斷紀錄（${list.length}）</h3>`+list.map((it,i)=>`<div class="item">
+    <div class="grow"><div class="t">${esc(it.date)} <span class="tag ${it.mode==='hvac'?'pri':'warn'}">${it.mode==='hvac'?'異音':'動作'}</span> ${esc(it.part||'')}</div>
+    <div class="muted" style="font-size:12.5px">${esc(it.name||'')} · ${it.dur.toFixed(1)}s · ${it.events.length} 個事件${it.sym?' · '+esc(it.sym):''}</div>
+    ${it.ai?`<div style="font-size:12.5px;margin-top:3px;white-space:pre-wrap">${esc(it.ai.slice(0,120))}${it.ai.length>120?'…':''}</div>`:''}</div>
+    <button class="btn s g" data-vcopy="${i}">複製</button><button class="btn s r" data-vdel="${i}">刪</button></div>`).join('');
+  box.querySelectorAll('[data-vcopy]').forEach(b=>b.onclick=()=>{const it=list[Number(b.dataset.vcopy)];const txt=`【冷氣影音診斷 ${it.date}】\n部位：${it.part||'未填'}｜模式：${it.mode==='hvac'?'異音診斷':'動作拆解'}\n片長：${it.dur.toFixed(1)}s｜事件：\n`+it.events.map(e=>`- ${vFmt(e.t)} [${e.band}] ${e.title}`).join('\n')+(it.ai?`\n\nAI 判讀：\n${it.ai}`:'');
+    navigator.clipboard&&navigator.clipboard.writeText(txt).then(()=>toast('已複製摘要')).catch(()=>toast('複製失敗'))});
+  box.querySelectorAll('[data-vdel]').forEach(b=>b.onclick=()=>{const cur=getVHist();cur.splice(Number(b.dataset.vdel),1);saveVHist(cur);renderVideoHist();toast('已刪除紀錄')});
+}
 function vFmt(t){t=Math.max(0,t||0);const m=Math.floor(t/60),s=t-m*60;return `${String(m).padStart(2,'0')}:${s.toFixed(2).padStart(5,'0')}`}
 function vSeek(v,t){return new Promise(res=>{const fn=()=>{v.removeEventListener('seeked',fn);res()};v.addEventListener('seeked',fn);v.currentTime=Math.max(0,Math.min(v.duration||0,t))})}
 function vComputeEvents(){
@@ -1269,7 +1287,7 @@ function renderVideoDiag(){
   <div class="muted" style="font-size:12px">藍：聲音能量 · 紫：低頻共振 · 橘：畫面變化／震動 · 紅點：偵測事件</div>
   <div class="row" style="margin-top:6px"><label>靈敏度 ${VDIAG.sens.toFixed(1)}×<input id="vsens" type="range" min="1.2" max="3.5" step="0.1" value="${VDIAG.sens}"></label>
     <label>間隔 ${VDIAG.gap.toFixed(1)}s<input id="vgap" type="range" min="0.4" max="3" step="0.1" value="${VDIAG.gap}"></label></div>
-  <div class="btns"><button class="btn g grow" id="vrecal">🔄 重抓事件</button><button class="btn grow" id="vai">AI 判讀時間軸</button><button class="btn g" id="vjson">匯出 JSON</button></div>
+  <div class="btns"><button class="btn g grow" id="vrecal">🔄 重抓事件</button><button class="btn grow" id="vai">AI 判讀時間軸</button><button class="btn ok" id="vsave">💾 存紀錄</button><button class="btn g" id="vjson">匯出 JSON</button></div>
   <div id="vaiout" style="margin-top:8px">${VDIAG.ai?`<div class="ai">${esc(VDIAG.ai)}</div>`:''}</div>
   <h3>${VDIAG.mode==='hvac'?'異音事件':'動作段落'}（${VDIAG.events.length}）</h3>
   ${VDIAG.events.map((ev,i)=>`<div class="item" data-vidx="${i}" style="cursor:pointer">
@@ -1285,6 +1303,7 @@ function renderVideoDiag(){
   $('#vsens').oninput=e=>VDIAG.sens=Number(e.target.value);
   $('#vgap').oninput=e=>VDIAG.gap=Number(e.target.value);
   $('#vrecal').onclick=()=>{vComputeEvents();renderVideoDiag()};
+  $('#vsave').onclick=()=>{const part=$('#dpart')?$('#dpart').value:'',sym=$('#dsym')?$('#dsym').value:'';const cur=getVHist();cur.unshift({date:ymd(),mode:VDIAG.mode,part,sym,name:VDIAG.name,dur:VDIAG.dur,events:VDIAG.events.map(({thumb,...r})=>r),ai:VDIAG.ai||''});saveVHist(cur);renderVideoHist();toast('已存入診斷紀錄')};
   $('#vjson').onclick=()=>{const data=JSON.stringify({mode:VDIAG.mode,file:VDIAG.name,duration:VDIAG.dur,events:VDIAG.events.map(({thumb,...r})=>r)},null,2);shareFile(btoa(unescape(encodeURIComponent(data))),'application/json','av-diag-'+ymd()+'.json','影片雙軌診斷報告')};
   $('#vai').onclick=async()=>{const ao=$('#vaiout');ao.innerHTML='<div class="muted">AI 分析時間軸中…</div>';
     const part=$('#dpart')?$('#dpart').value:'室外機',mode=$('#dmode')?$('#dmode').value:'冷氣',sym=$('#dsym')?$('#dsym').value:'';
