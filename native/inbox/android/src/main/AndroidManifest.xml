@@ -6,12 +6,18 @@
     <!-- 讀「LINE AI 回覆」開放的報修訊息 -->
     <queries>
         <package android:name="tw.local.lineai" />
+        <package android:name="tw.local.voicectl" />
     </queries>
     <application>
         <!-- 讓「LINE AI 回覆」擬稿時查客戶摘要（程式裡只允許 tw.local.lineai） -->
         <provider
             android:name="tw.local.aircon.inbox.LineAiCustomerProvider"
             android:authorities="tw.local.aircon.lineai"
+            android:exported="true" />
+        <!-- 讓「語音操控助手」用講的查行程和客人（核對套件名稱和簽章，設定裡打開才給） -->
+        <provider
+            android:name="tw.local.aircon.inbox.VoiceAssistantProvider"
+            android:authorities="tw.local.aircon.voice"
             android:exported="true" />
     </application>
 </manifest>

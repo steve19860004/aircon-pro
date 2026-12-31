@@ -377,17 +377,23 @@ public class InboxPlugin extends Plugin {
 
     // ---------- 給 LINE AI 回覆的客戶摘要 ----------
     @PluginMethod
-    public void saveLineAiIndex(PluginCall call) {
-        final String json = call.getString("json", "[]");
+    public void saveLineAiIndex(PluginCall call) { saveFile(call, LineAiCustomerProvider.FILE, "[]"); }
+
+    /** 給「語音操控助手」查的客人、待處理和保養日期；設定關掉時只存 {on:false}。 */
+    @PluginMethod
+    public void saveVoiceIndex(PluginCall call) { saveFile(call, VoiceAssistantProvider.FILE, "{}"); }
+
+    private void saveFile(PluginCall call, String name, String empty) {
+        final String json = call.getString("json", empty);
         new Thread(() -> {
             try {
-                java.io.File f = new java.io.File(getContext().getFilesDir(), LineAiCustomerProvider.FILE);
-                java.io.File tmp = new java.io.File(getContext().getFilesDir(), LineAiCustomerProvider.FILE + ".tmp");
+                java.io.File f = new java.io.File(getContext().getFilesDir(), name);
+                java.io.File tmp = new java.io.File(getContext().getFilesDir(), name + ".tmp");
                 try (java.io.FileOutputStream o = new java.io.FileOutputStream(tmp)) { o.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
                 if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f); }
                 call.resolve();
             } catch (Exception e) {
-                call.reject("存客戶摘要失敗：" + e.getMessage());
+                call.reject("存摘要失敗：" + e.getMessage());
             }
         }).start();
     }
