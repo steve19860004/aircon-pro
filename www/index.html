@@ -582,12 +582,25 @@ async function autoSchedule(q){if(!DB.settings.autoCal||q.cal||q.remote)return;
     if(r.ok){q.cal=q.slot.date+' '+tm;q.calNote='';return}
     q.calNote=r.conflict?`撞期：${r.conflict.map(x=>x.title).join('、')}${r.next?'，建議改 '+r.next.date+' '+r.next.time:''}`:(r.error||'排程失敗')}
   catch(e){q.calNote='排程失敗：'+e.message}}
+/* 報修簡訊：有報修的字；或是手機號碼傳來、裡面有完整地址（客人講完電話常常只傳地址） */
+function smsKind(m){const t=m.body||'';if(SPAM_RE.test(t))return'spam';if(looksRepair(t))return'repair';
+  if(/^(\+?886|0)9/.test(String(m.from||'').replace(/[\s-]/g,''))&&!/https?:|www\./i.test(t)&&/號/.test(t)){try{if(RepairParser.parse(t,new Date(m.date)).address)return'repair'}catch(e){}}
+  return'other'}
+function smsToReq(m){const q=addInboxReq(RepairParser.parse(m.body,new Date(m.date)),`【簡訊 ${fmtTs(m.date)} ${m.from}】\n${m.body}`,'簡訊','sms:'+m.id,{phone:m.from});if(q)oneSided(q);return q}
 async function scanSms(out){const P=INB();if(!P||!DB.settings.inboxSms)return;const I=inb();
-  const since=I.smsSince||Date.now()-3*864e5;const j=await P.readSms({since,limit:200});let max=since;
-  for(const m of (j.items||[]).slice().reverse()){max=Math.max(max,m.date);const sid='sms:'+m.id;if(I.seen[sid])continue;I.seen[sid]=1;
-    if(!looksRepair(m.body))continue;const r=RepairParser.parse(m.body,new Date(m.date));
-    const q=addInboxReq(r,`【簡訊 ${fmtTs(m.date)} ${m.from}】\n${m.body}`,'簡訊',sid,{phone:m.from});if(q){oneSided(q);out.push(q)}}
-  I.smsSince=max}
+  const since=I.smsSince||Date.now()-3*864e5;const j=await P.readSms({since,limit:200});let max=since,found=0,added=0;
+  for(const m of (j.items||[]).slice().reverse()){max=Math.max(max,m.date);const sid='sms:'+m.id;if(I.seen[sid])continue;I.seen[sid]=1;found++;
+    if(smsKind(m)!=='repair')continue;const q=smsToReq(m);if(q){out.push(q);added++}}
+  I.smsSince=max;if(found||!I.smsScan)I.smsScan={t:Date.now(),found,added};I.smsT=Date.now()}
+/* 簡訊狀態：讓師傅看得到有在檢查；清單每次現讀，不另外存內容 */
+function smsStatusHtml(){const s=DB.settings,I=inb();if(!s.inboxSms)return'';const c=I.smsScan;
+  return`<div class="muted" style="margin-top:4px">✉️ 簡訊：${I.smsT?`${esc(fmtTs(I.smsT))} 檢查過。`+(c&&c.found?`最近一批（${esc(fmtTs(c.t))}）看了 ${c.found} 封，${c.added?`${c.added} 封是報修`:'都不是報修'}。`:'沒有新的簡訊。'):'還沒檢查過。'}</div>
+   ${I.smsErr?`<div style="color:#c0392b">⚠️ 簡訊讀不到：${esc(I.smsErr)}</div>`:''}<div class="btns"><button class="btn g s grow" id="ibsms">看最近 7 天的簡訊（可以手動做成需求單）</button></div>`}
+async function openSmsList(){let j;try{j=await INB().readSms({since:Date.now()-7*864e5,limit:200})}catch(e){return toast('簡訊讀不到：'+e.message)}
+  const L=(j.items||[]).filter(m=>smsKind(m)!=='spam'),hid=(j.items||[]).length-L.length,has=m=>DB.reqs.some(q=>q.sid==='sms:'+m.id);
+  openSheet(`<h2>最近 7 天的簡訊</h2><div class="muted">${L.length} 封${hid?`，另外 ${hid} 封像驗證碼或廣告，不列出來`:''}。App 沒認出來的客人簡訊，按「做成需求單」就會整理。</div>
+   ${L.map((m,i)=>`<div class="item"><div class="grow"><div class="t">${esc(m.from)}</div><div class="muted">${esc(fmtTs(m.date))}</div><div style="font-size:14px;word-break:break-all">${esc(String(m.body||'').slice(0,80))}${String(m.body||'').length>80?'…':''}</div></div>${has(m)?'<span class="tag ok">已整理</span>':`<button class="btn s" data-smsi="${i}">做成需求單</button>`}</div>`).join('')||'<div class="muted" style="margin-top:8px">沒有簡訊。</div>'}`);
+  document.querySelectorAll('[data-smsi]').forEach(b=>b.onclick=()=>{const q=smsToReq(L[+b.dataset.smsi]);if(!q)return toast('這封已經整理過了');if(q.slot&&q.slot.date)q.calNote='客人提到這個時間，你還沒答應，確認後再排';save();closeSheet();if(cur==='req')vReq();openReq(q)})}
 /* LINE：讀「LINE AI 回覆」訊息備份裡的報修訊息（它那邊只會給有報修關鍵字的） */
 async function scanLine(out){const P=INB();if(!P||!DB.settings.inboxLine)return;const I=inb();
   const j=await P.lineMessages({since:I.lineSince||Date.now()-3*864e5});if(j.installed===false)throw new Error('這支手機沒有裝「LINE AI 回覆」');let max=I.lineSince||0;
@@ -669,7 +682,7 @@ async function processRecsBatch(){aiCheck();const all=inb().recs.filter(r=>r.st=
 function dailyDue(){const s=DB.settings,I=inb();if(s.inboxRecNow)return aiLeft()>0;return s.inboxAutoRec&&I.lastBatch!==ymd()&&new Date().getHours()>=(parseInt(s.inboxHour,10)||0)}
 let SCANNING=false;
 async function scanInbox(manual){if(SCANNING||!INB())return;SCANNING=true;const got=[];const errs=[];
-  try{try{await scanSms(got)}catch(e){errs.push('簡訊：'+e.message)}
+  try{try{await scanSms(got);inb().smsErr=''}catch(e){inb().smsErr=e.message;errs.push('簡訊：'+e.message)}
     try{await scanLine(got)}catch(e){errs.push('LINE：'+e.message)}
     const I=inb();let recErr='';
     try{await scanRecs()}catch(e){recErr=e.message;errs.push('錄音：'+e.message)}
@@ -693,12 +706,13 @@ function inboxHtml(){if(!INB())return'';const s=DB.settings,I=inb(),recs=I.recs.
   const on=[s.inboxSms&&'簡訊',s.inboxLine&&'LINE',recFolders().length&&'通話錄音'].filter(Boolean);
   return`<div class="card"><h2 style="margin-bottom:4px">📥 自動收件匣</h2>
    <div class="muted">${on.length?'正在看：'+on.join('、')+'。打開這頁會自動檢查，抓到時間就'+(s.autoCal?'直接排進日曆':'等你按排程'):'到 ⚙︎ 設定打開「自動收件匣」，選要看簡訊、LINE、通話錄音哪些。'}</div>
-   ${recStatusHtml()}
+   ${smsStatusHtml()}${recStatusHtml()}
    <div class="btns"><button class="btn grow" id="ibscan">⟳ 立刻檢查</button></div>
    ${recs.length?`<h3>新的通話錄音（${recs.length}）</h3><div class="muted">${s.inboxAutoRec?(inb().lastBatch===ymd()?'今天已經整理過一次。':`每天 ${parseInt(s.inboxHour,10)||0} 點後第一次打開 App 會自動合併整理一次（只用 1 次額度）。`):''}不是報修的會自動略過。今天 AI 還能用 ${aiLeft()} 次。</div>
    <div class="btns"><button class="btn ok grow" id="ibbatch">全部合併整理（用 1 次額度）</button></div>
    ${recs.slice(0,15).map(r=>`<div class="item"><div class="grow"><div class="t">${esc(r.who||r.phone||r.name)}</div><div class="muted">${esc(fmtTs(r.when))} · ${Math.round(r.size/1024)} KB</div></div>${r.st==='busy'?'<span class="tag pri">整理中…</span>':`<button class="btn s" data-rec="${esc(r.sid)}">整理</button><button class="btn s g" data-recx="${esc(r.sid)}" style="margin-left:4px">略過</button>`}</div>`).join('')}`:''}</div>`}
 function bindInbox(){if(!INB())return;$('#ibscan').onclick=()=>scanInbox(true);
+  if($('#ibsms'))$('#ibsms').onclick=openSmsList;
   if($('#ibrescan'))$('#ibrescan').onclick=async()=>{try{const n=await rescanRecs();save();toast(n?`重新收進 ${n} 個錄音`:'最近 3 天沒有新的錄音檔（看狀態列的數字）')}catch(e){inb().recErr={t:Date.now(),m:e.message};save();toast(e.message)}vReq()};
   document.querySelectorAll('[data-recback]').forEach(b=>b.onclick=()=>{const r=inb().recs.find(x=>x.sid===b.dataset.recback);if(r){r.st='new';r.note='';save();vReq()}});
   if($('#ibbatch'))$('#ibbatch').onclick=async()=>{const b=$('#ibbatch');b.disabled=true;const t0=Date.now();const tick=setInterval(()=>b.textContent=`合併整理中…（已等 ${Math.round((Date.now()-t0)/1000)} 秒）`,1000);
