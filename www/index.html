@@ -1077,8 +1077,27 @@ function vDiag(){
   <div style="margin-top:10px" class="meter"><i id="dlv"></i></div><div class="muted" id="dstat" style="margin-top:4px">準備好就按開始</div>
   <button class="btn full" id="drec">● 開始錄音（10 秒）</button></div>
   <div id="dres"></div>
+  <div class="card"><h2>🎬 影片雙軌分析（異音＋畫面／動作拆解）</h2>
+  <div class="muted">選手機拍好的 10–30 秒 MP4 / MOV，全程在本機把「聲音頻段能量」與「畫面震動／動作變化」雙軌對齊，不自動上傳。</div>
+  <div class="chips" style="margin-top:8px">
+    <button class="chip ${VDIAG.mode==='hvac'?'on':''}" id="vmHvac">🛠️ 異音＋震動診斷</button>
+    <button class="chip ${VDIAG.mode==='action'?'on':''}" id="vmAction">🎬 施工動作拆解</button>
+  </div>
+  <div class="btns" style="margin-top:4px">
+    <button class="btn grow" id="vpick">📂 選擇影片分析</button>
+    <button class="btn g" id="vdemo">⚡ 載入示範</button>
+  </div>
+  <div class="muted" id="vstat" style="margin-top:6px">請選影片或按「載入示範」先試看</div>
+  <input type="file" id="vfile" accept="video/*" style="display:none">
+  <div id="vres"></div></div>
   <div class="warnbox">這是輔助參考，不能取代儀表量測（壓力、電流、溫差）。AI 判讀需要先在設定填 Gemini 金鑰。</div>`;
   $('#drec').onclick=()=>REC?stopRec():startRec();if(LAST)showDiag();
+  $('#vmHvac').onclick=()=>{VDIAG.mode='hvac';vDiag()};
+  $('#vmAction').onclick=()=>{VDIAG.mode='action';vDiag()};
+  $('#vpick').onclick=()=>$('#vfile').click();
+  $('#vfile').onchange=e=>{const f=e.target.files&&e.target.files[0];if(f)analyzeVideoFile(f)};
+  $('#vdemo').onclick=()=>loadVideoDemo(VDIAG.mode);
+  if(VDIAG.bins.length)renderVideoDiag();
 }
 async function startRec(){
   try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
@@ -1138,6 +1157,140 @@ function drawSpec(cv,sp){const r=cv.getBoundingClientRect(),dpr=window.devicePix
   x.strokeStyle='#e3e9f0';x.fillStyle='#8a97a5';x.font='10px sans-serif';[50,100,200,500,1000,2000,5000].forEach(f=>{const X=lx(f);x.beginPath();x.moveTo(X,0);x.lineTo(X,H);x.stroke();x.fillText(f<1000?f:(f/1000)+'k',X+2,H-3)});
   x.strokeStyle='#0b6bcb';x.lineWidth=1.3;x.beginPath();for(let k=sp.minK;k<sp.maxK;k++){const X=lx(k*sp.df),Y=H-14-(Math.max(mn,sp.db[k])-mn)/(mx-mn)*(H-22);k===sp.minK?x.moveTo(X,Y):x.lineTo(X,Y)}x.stroke();
   x.fillStyle='#c62f2f';sp.top.forEach(p=>{const X=lx(p.f),Y=H-14-(p.db-mn)/(mx-mn)*(H-22);x.beginPath();x.arc(X,Y,3,0,7);x.fill()})}
+
+/* ========== 影片雙軌分析（整合自影音雙軌診斷器） ========== */
+const VDIAG={mode:'hvac',url:'',name:'',dur:0,bins:[],events:[],sens:1.9,gap:0.9,ai:'',isDemo:false,demoT:0};
+function vFmt(t){t=Math.max(0,t||0);const m=Math.floor(t/60),s=t-m*60;return `${String(m).padStart(2,'0')}:${s.toFixed(2).padStart(5,'0')}`}
+function vSeek(v,t){return new Promise(res=>{const fn=()=>{v.removeEventListener('seeked',fn);res()};v.addEventListener('seeked',fn);v.currentTime=Math.max(0,Math.min(v.duration||0,t))})}
+function vComputeEvents(){
+  const B=VDIAG.bins;if(!B.length){VDIAG.events=[];return}
+  const avgR=B.reduce((a,b)=>a+b.rms,0)/B.length||1e-6;
+  const avgM=B.reduce((a,b)=>a+b.mot,0)/B.length||1e-6;
+  const sc=B.map(b=>VDIAG.mode==='hvac'?(b.rms/avgR)*.72+(b.high/(avgR+1e-6))*.38+(b.mot/avgM)*.15:(b.mot/avgM)*.62+(b.rms/avgR)*.52);
+  const thr=(sc.reduce((a,b)=>a+b,0)/sc.length)*(VDIAG.mode==='hvac'?VDIAG.sens*.85:VDIAG.sens*.78);
+  const pk=[];
+  for(let i=1;i<B.length-1;i++){
+    if(sc[i]>=thr&&sc[i]>=sc[i-1]&&sc[i]>=sc[i+1]){
+      if(!pk.length||B[i].t-pk[pk.length-1].t>=VDIAG.gap)pk.push({t:B[i].t,s:sc[i],b:B[i]});
+      else if(sc[i]>pk[pk.length-1].s)pk[pk.length-1]={t:B[i].t,s:sc[i],b:B[i]};
+    }
+  }
+  VDIAG.events=pk.slice(0,10).map((p,i)=>{
+    const b=p.b,rr=b.rms/avgR,mr=b.mot/avgM;
+    if(VDIAG.mode==='hvac'){
+      const mx=Math.max(b.low,b.mid,b.high);
+      let band='中頻嗡鳴',cls='warn',desc='疑似風鼓積塵失衡或軸承磨損共振，建議檢查扇葉與固定螺絲。';
+      if(mx===b.low){band='低頻共振';cls='pri';desc='疑似減震墊老化、鐵架鬆動或銅管碰牆共振。'}
+      else if(mx===b.high){band='高頻突波';cls='bad';desc='疑似金屬敲擊、風鼓擦碰外殼或閥件切換聲，建議慢動作核對。'}
+      return{num:i+1,t:p.t,band,cls,title:`異音 #${i+1}（能量 ${rr.toFixed(1)}×）`,desc,meta:`音 ${Math.round(b.rms*100)} · 震 ${Math.round(b.mot*100)}`,thumb:''};
+    }
+    const ha=b.rms>avgR*1.25;
+    return{num:i+1,t:p.t,band:ha?'動作＋聲音':'視覺動作',cls:ha?'warn':'ok',title:`動作段 #${i+1}（變化 ${mr.toFixed(1)}×）`,desc:ha?'位移明顯並伴隨敲擊／工具聲峰值，適合作為施工重點。':'畫面偵測到顯著動作轉折，可開 0.5x 慢動作檢視。',meta:`動 ${Math.round(b.mot*100)} · 音 ${Math.round(b.rms*100)}`,thumb:''};
+  });
+}
+async function analyzeVideoFile(file){
+  const st=$('#vstat');if(st)st.textContent='讀取影片中…';
+  try{
+    if(VDIAG.url)URL.revokeObjectURL(VDIAG.url);
+    VDIAG.url=URL.createObjectURL(file);VDIAG.name=file.name;VDIAG.isDemo=false;VDIAG.ai='';
+    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=VDIAG.url;
+    await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=()=>rej(new Error('影片格式不支援'))});
+    const dur=v.duration||0;if(dur<0.5)throw new Error('影片太短');
+    VDIAG.dur=dur;
+    if(st)st.textContent='步驟 1/2：分析音訊頻段…';
+    const binSec=.1,nBins=Math.max(10,Math.floor(dur/binSec)),bins=[];
+    for(let i=0;i<nBins;i++)bins.push({t:i*binSec,rms:0,low:0,mid:0,high:0,mot:0});
+    try{
+      const arr=await file.arrayBuffer();
+      const ac=new (window.AudioContext||window.webkitAudioContext)();
+      const ab=await ac.decodeAudioData(arr.slice(0));
+      const ch=ab.getChannelData(0),win=Math.max(1,Math.floor(ab.sampleRate*binSec));
+      for(let i=0;i<nBins;i++){
+        const s=i*win,e=Math.min(ch.length,s+win);let sq=0,pv=0,df=0,lp=0,lq=0,mq=0;
+        for(let j=s;j<e;j++){const x=ch[j];sq+=x*x;lp+=.025*(x-lp);const d=Math.abs(x-pv);df+=d*d;lq+=lp*lp;const m=(x-lp)*.16;mq+=m*m;pv=x}
+        const ln=Math.max(1,e-s);bins[i].rms=Math.sqrt(sq/ln);bins[i].low=Math.sqrt(lq/ln);bins[i].mid=Math.sqrt(mq/ln);bins[i].high=Math.sqrt(df/ln);
+      }
+      ac.close();
+    }catch(_){}
+    if(st)st.textContent='步驟 2/2：分析畫面動作／震動…';
+    const sc=Math.min(72,Math.max(16,Math.floor(dur*2.5))),w=80,h=45;
+    const cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d',{willReadFrequently:true});
+    let prev=null;
+    for(let k=0;k<sc;k++){
+      const t=(k/(sc-1))*Math.max(.1,dur-.05);await vSeek(v,t);cx.drawImage(v,0,0,w,h);
+      const px=cx.getImageData(0,0,w,h).data;let diff=0;
+      if(prev){for(let p=0;p<px.length;p+=4)diff+=Math.abs(px[p]-prev[p])+Math.abs(px[p+1]-prev[p+1])+Math.abs(px[p+2]-prev[p+2]);diff/=w*h*3*255}
+      prev=new Uint8ClampedArray(px);const bi=Math.min(nBins-1,Math.floor(t/binSec));bins[bi].mot=Math.max(bins[bi].mot,diff);
+    }
+    for(let i=1;i<nBins;i++)if(bins[i].mot===0)bins[i].mot=bins[i-1].mot*.85;
+    VDIAG.bins=bins;vComputeEvents();
+    const tc=document.createElement('canvas');tc.width=160;tc.height=90;const tx=tc.getContext('2d');
+    for(const ev of VDIAG.events){await vSeek(v,ev.t);tx.drawImage(v,0,0,160,90);ev.thumb=tc.toDataURL('image/jpeg',.7)}
+    if(st)st.textContent=`完成：${file.name}（${VDIAG.events.length} 個事件）`;
+    renderVideoDiag();
+  }catch(e){if(st)st.textContent='分析失敗：'+(e.message||e);toast('分析失敗：'+(e.message||e))}
+}
+function loadVideoDemo(mode){
+  VDIAG.mode=mode;VDIAG.isDemo=true;VDIAG.name=mode==='hvac'?'示範-室外機異音.mp4':'示範-擴管施工.mp4';VDIAG.dur=12;VDIAG.ai='';VDIAG.url='';
+  const B=[];
+  for(let i=0;i<120;i++){
+    const t=i*.1;let rms=.08+Math.random()*.02,low=.04,mid=.04,high=.02,mot=.03+Math.random()*.015;
+    if(mode==='hvac'){
+      if(Math.abs(t-2.4)<.35){const g=Math.exp(-Math.pow((t-2.4)/.18,2));rms+=.36*g;low+=.42*g;mot+=.18*g}
+      if(Math.abs(t-6.1)<.35){const g=Math.exp(-Math.pow((t-6.1)/.18,2));rms+=.41*g;mid+=.44*g;mot+=.25*g}
+      if(Math.abs(t-9.2)<.25){const g=Math.exp(-Math.pow((t-9.2)/.12,2));rms+=.48*g;high+=.55*g;mot+=.16*g}
+    }else{
+      for(const [pt,ha] of [[1.4,1],[4.1,0],[6.4,1],[8.8,1]]){const g=Math.exp(-Math.pow((t-pt)/.22,2));mot+=.34*g;if(ha){rms+=.38*g;high+=.32*g}}
+    }
+    B.push({t,rms,low,mid,high,mot});
+  }
+  VDIAG.bins=B;vComputeEvents();
+  const st=$('#vstat');if(st)st.textContent=`已載入示範（${VDIAG.events.length} 個事件）`;
+  renderVideoDiag();
+}
+function drawVideoChart(cv,curT){
+  if(!cv||!VDIAG.bins.length)return;
+  const r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1;cv.width=Math.max(260,r.width)*dpr;cv.height=150*dpr;
+  const x=cv.getContext('2d');x.scale(dpr,dpr);const W=Math.max(260,r.width),H=150,pl=8,pr=8,pt=14,pb=20,cw=W-pl-pr,ch=H-pt-pb;
+  x.fillStyle='#f8fafc';x.fillRect(0,0,W,H);
+  const B=VDIAG.bins,mxR=Math.max(...B.map(b=>b.rms),.01),mxL=Math.max(...B.map(b=>b.low),.01),mxM=Math.max(...B.map(b=>b.mot),.01);
+  const line=(fn,mx,col,lw)=>{x.beginPath();B.forEach((b,i)=>{const X=pl+(b.t/VDIAG.dur)*cw,Y=pt+ch-(fn(b)/mx)*ch*.88;i?x.lineTo(X,Y):x.moveTo(X,Y)});x.strokeStyle=col;x.lineWidth=lw;x.stroke()};
+  line(b=>b.low,mxL,'#7c3aed',1.2);line(b=>b.rms,mxR,'#0b6bcb',1.8);line(b=>b.mot,mxM,'#d97706',1.6);
+  VDIAG.events.forEach(ev=>{const X=pl+(ev.t/VDIAG.dur)*cw;x.strokeStyle='#c62f2f';x.lineWidth=1.2;x.beginPath();x.moveTo(X,pt);x.lineTo(X,pt+ch);x.stroke();
+    x.fillStyle='#c62f2f';x.beginPath();x.arc(X,pt,5,0,7);x.fill();x.fillStyle='#fff';x.font='bold 9px sans-serif';x.textAlign='center';x.fillText(ev.num,X,pt+3)});
+  if(curT>=0){const X=pl+(Math.min(curT,VDIAG.dur)/VDIAG.dur)*cw;x.strokeStyle='#18864b';x.lineWidth=2;x.beginPath();x.moveTo(X,0);x.lineTo(X,H-pb);x.stroke()}
+  x.fillStyle='#5d6b7a';x.font='10px sans-serif';x.textAlign='center';const st=VDIAG.dur>25?5:2;for(let t=0;t<=VDIAG.dur;t+=st)x.fillText(Math.round(t)+'s',pl+(t/VDIAG.dur)*cw,H-5);
+}
+function renderVideoDiag(){
+  const o=$('#vres');if(!o)return;
+  o.innerHTML=`${!VDIAG.isDemo&&VDIAG.url?`<video id="vplay" controls playsinline src="${VDIAG.url}" style="width:100%;max-height:240px;background:#000;border-radius:8px;margin-top:8px"></video>
+    <div class="btns" style="margin-top:4px"><select id="vspd" style="width:auto"><option value="0.25">0.25x 慢動作</option><option value="0.5">0.5x 慢動作</option><option value="1" selected>1.0x 正常</option></select><span class="muted" id="vtc" style="align-self:center">點波形或卡片跳轉</span></div>`:''}
+  <canvas class="spec" id="vchart" style="margin-top:8px;height:150px;cursor:pointer"></canvas>
+  <div class="muted" style="font-size:12px">藍：聲音能量 · 紫：低頻共振 · 橘：畫面變化／震動 · 紅點：偵測事件</div>
+  <div class="row" style="margin-top:6px"><label>靈敏度 ${VDIAG.sens.toFixed(1)}×<input id="vsens" type="range" min="1.2" max="3.5" step="0.1" value="${VDIAG.sens}"></label>
+    <label>間隔 ${VDIAG.gap.toFixed(1)}s<input id="vgap" type="range" min="0.4" max="3" step="0.1" value="${VDIAG.gap}"></label></div>
+  <div class="btns"><button class="btn g grow" id="vrecal">🔄 重抓事件</button><button class="btn grow" id="vai">AI 判讀時間軸</button><button class="btn g" id="vjson">匯出 JSON</button></div>
+  <div id="vaiout" style="margin-top:8px">${VDIAG.ai?`<div class="ai">${esc(VDIAG.ai)}</div>`:''}</div>
+  <h3>${VDIAG.mode==='hvac'?'異音事件':'動作段落'}（${VDIAG.events.length}）</h3>
+  ${VDIAG.events.map((ev,i)=>`<div class="item" data-vidx="${i}" style="cursor:pointer">
+    ${ev.thumb?`<img src="${ev.thumb}" style="width:88px;height:50px;object-fit:cover;border-radius:6px;border:1px solid var(--line)">`:''}
+    <div class="grow"><div class="t">${vFmt(ev.t)} <span class="tag ${ev.cls}">${ev.band}</span></div><div style="font-size:13px">${esc(ev.title)} — ${esc(ev.desc)}</div><div class="muted" style="font-size:12px">${ev.meta}</div></div></div>`).join('')||'<div class="muted">目前閾值下沒有偵測到事件，可將靈敏度拉低後按重抓。</div>'}`;
+  const cv=$('#vchart'),vp=$('#vplay');drawVideoChart(cv,0);
+  if(vp){
+    $('#vspd').onchange=e=>vp.playbackRate=Number(e.target.value);
+    vp.ontimeupdate=()=>{drawVideoChart(cv,vp.currentTime);const tc=$('#vtc');if(tc)tc.textContent=vFmt(vp.currentTime)+' / '+vFmt(VDIAG.dur)};
+  }
+  cv.onclick=e=>{const r=cv.getBoundingClientRect(),t=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*VDIAG.dur;if(vp)vp.currentTime=t;drawVideoChart(cv,t)};
+  o.querySelectorAll('[data-vidx]').forEach(el=>el.onclick=()=>{const ev=VDIAG.events[Number(el.dataset.vidx)];if(!ev)return;if(vp){vp.currentTime=Math.max(0,ev.t-.4);vp.play().catch(()=>{})}drawVideoChart(cv,ev.t)});
+  $('#vsens').oninput=e=>VDIAG.sens=Number(e.target.value);
+  $('#vgap').oninput=e=>VDIAG.gap=Number(e.target.value);
+  $('#vrecal').onclick=()=>{vComputeEvents();renderVideoDiag()};
+  $('#vjson').onclick=()=>{const data=JSON.stringify({mode:VDIAG.mode,file:VDIAG.name,duration:VDIAG.dur,events:VDIAG.events.map(({thumb,...r})=>r)},null,2);shareFile(btoa(unescape(encodeURIComponent(data))),'application/json','av-diag-'+ymd()+'.json','影片雙軌診斷報告')};
+  $('#vai').onclick=async()=>{const ao=$('#vaiout');ao.innerHTML='<div class="muted">AI 分析時間軸中…</div>';
+    const part=$('#dpart')?$('#dpart').value:'室外機',mode=$('#dmode')?$('#dmode').value:'冷氣',sym=$('#dsym')?$('#dsym').value:'';
+    const evTxt=VDIAG.events.map(e=>`${vFmt(e.t)} ${e.band} ${e.title}(${e.meta})`).join('\n')||'無明顯峰值';
+    try{VDIAG.ai=await gemini([{text:`你是台灣資深冷氣師傅。這是一支手機拍攝的雙軌分析結果（${VDIAG.mode==='hvac'?'異音＋畫面震動診斷':'施工動作＋聲音拆解'}）。部位：${part}；運轉模式：${mode}；症狀：${sym||'未填'}；影片長度：${VDIAG.dur.toFixed(1)} 秒。\n偵測到的事件：\n${evTxt}\n請用繁體中文條列：1.重點時間點判讀 2.可能原因或施工注意點（依可能性排序）3.現場建議檢查步驟。證據不足就直說，不要亂猜。`}]);ao.innerHTML=`<div class="ai">${esc(VDIAG.ai)}</div>`}catch(e){ao.innerHTML=`<div class="warnbox">${esc(e.message)}</div>`}};
+}
 
 /* ========== 設定 ========== */
 function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>${l}</label><input data-s="${k}" type="${t}" value="${esc(s[k])}" placeholder="${ph}">`;
