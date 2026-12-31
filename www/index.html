@@ -1313,7 +1313,17 @@ function renderVideoDiag(){
 
 /* ========== 設定 ========== */
 function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>${l}</label><input data-s="${k}" type="${t}" value="${esc(s[k])}" placeholder="${ph}">`;
-  $('#view').innerHTML=`<div class="card"><h2>我的資料（印在單據上）</h2>${f('company','公司／店名')}${f('master','師傅姓名')}${f('phone','電話','tel')}${f('line','LINE ID')}${f('address','地址')}${f('taxId','統一編號')}
+  const okInfo=!!((s.company||s.master)&&s.phone);
+  const okKey=!!((s.geminiKey||'').trim());
+  const okWeb=!!apiOn();
+  const okRec=!!((s.inboxFolder&&s.inboxFolder.uri)||(s.inboxFolder2&&s.inboxFolder2.uri)||(s.inboxFolder3&&s.inboxFolder3.uri));
+  const chkRow=(ok,lbl,sub)=>`<div class="item" style="padding:7px 0"><div style="font-size:16px">${ok?'✅':'⬜'}</div><div class="grow"><div class="t" style="font-size:14px">${lbl}</div><div class="muted" style="font-size:12px">${sub}</div></div></div>`;
+  $('#view').innerHTML=`<div class="card"><h2>✅ 連動設定快速體檢</h2>
+  ${chkRow(okInfo,'① 店名／師傅姓名與電話',okInfo?'已填寫，報價單與預約表單會自動帶入':'請在下方「我的資料」補上，表單才能顯示你的聯絡方式')}
+  ${chkRow(okKey,'② Gemini API 金鑰',okKey?'已填寫，AI 診斷／故障碼／錄音整理共用':'想用 AI 功能請到下方「AI」欄位貼上金鑰（留空也能離線使用）')}
+  ${chkRow(okWeb,'③ 網站預約表單聯動（選用）',okWeb?'已連線 Google Apps Script 後台':'未設定也能使用，若要讓客人線上選時段再設「網站聯動」')}
+  ${INB()?chkRow(okRec,'④ 通話錄音資料夾（選用）',okRec?'已選取資料夾，打開需求單會自動檢查新錄音':'iQOO／vivo 一般電話常在 SmartAnswer，LINE 在 Download/錄音'):''}</div>
+  <div class="card"><h2>我的資料（印在單據上）</h2>${f('company','公司／店名')}${f('master','師傅姓名')}${f('phone','電話','tel')}${f('line','LINE ID')}${f('address','地址')}${f('taxId','統一編號')}
   <label>匯款／付款資訊（請款單會顯示）</label><textarea data-s="bank" placeholder="例：中華郵政 (700) 帳號…  也可寫 LINE Pay、街口">${esc(s.bank)}</textarea>
   <label>預設條款</label><textarea data-s="terms">${esc(s.terms)}</textarea>
   <div class="row"><div>${f('prefixE','估價單號開頭')}</div><div>${f('prefixI','請款單號開頭')}</div><div>${f('tax','預設稅率 %','number')}</div></div></div>
@@ -1572,7 +1582,21 @@ function vReq(){const link=formLink();
    <div class="btns"><button class="btn g" id="rqpaste">從剪貼簿貼上</button><button class="btn grow" id="rqgo">分析並產生回覆</button></div>${apiOn()?'</details>':'</div>'}`;
   bindReq(link);bindParse();bindInbox();
 }
-function reqListHtml(){return`${DB.reqs.slice().reverse().map(q=>`<div class="item" data-qid="${q.id}"><div class="grow"><div class="t">${esc(q.o.name||'客戶')} · ${esc((q.o.svc||[]).map(k=>SVCN[k]).join('、'))}</div><div class="muted">${esc(q.got)} ${esc(q.o.addr||'')}${q.slot&&q.slot.fromCustomer?' · 預約 '+esc(q.slot.date.slice(5))+' '+esc(q.slot.slot):''}${q.remote?' · 網站':''}${q.o.src&&!q.remote?' · '+esc(q.o.src):''}${q.cal?' · 📅 已排 '+esc(q.cal):q.calNote?' · ⚠️ 待確認時間':''}</div></div><span class="tag ${q.status==='已回覆'?'ok':q.status==='已成交'?'pri':'warn'}">${esc(q.status)}</span>${q.rstatus?`<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':q.rstatus==='已取消'?'bad':q.rstatus==='待報價'||q.rstatus==='待約時間'?'warn':'pri'}" style="margin-left:4px">${esc(q.rstatus)}</span>`:''}</div>`).join('')||(apiOn()?'<div class="empty">還沒有。客戶在網站送出後，會自動出現在這裡。</div>':'<div class="empty">還沒有。客戶填好傳來後，貼上分析就會出現在這裡。</div>')}`}
+function reqNormPhone(p){const d=String(p||'').replace(/\D/g,'');return d.length>=8?d.slice(-8):''}
+function reqDayDiff(a,b){const da=Date.parse(a||''),db=Date.parse(b||'');return(isFinite(da)&&isFinite(db))?Math.abs(da-db)/86400000:99}
+function findReqDupMap(){
+  const map={},list=DB.reqs;
+  for(let i=list.length-1;i>=0;i--){
+    const q=list[i],ph=reqNormPhone(q.o&&q.o.phone),nm=((q.o&&q.o.name)||'').trim();
+    for(let j=i-1;j>=0;j--){
+      const p=list[j],pph=reqNormPhone(p.o&&p.o.phone),pnm=((p.o&&p.o.name)||'').trim();
+      const same=(ph&&ph===pph)||(nm&&nm!=='客戶'&&nm===pnm);
+      if(same&&reqDayDiff(q.got,p.got)<=2){map[q.id]=p.id;break}
+    }
+  }
+  return map;
+}
+function reqListHtml(){const dupMap=findReqDupMap();return`${DB.reqs.slice().reverse().map(q=>{const dupOf=dupMap[q.id];return`<div class="item" data-qid="${q.id}"><div class="grow"><div class="t">${esc(q.o.name||'客戶')} · ${esc((q.o.svc||[]).map(k=>SVCN[k]).join('、'))}</div><div class="muted">${esc(q.got)} ${esc(q.o.addr||'')}${q.slot&&q.slot.fromCustomer?' · 預約 '+esc(q.slot.date.slice(5))+' '+esc(q.slot.slot):''}${q.remote?' · 網站':''}${q.o.src&&!q.remote?' · '+esc(q.o.src):''}${q.cal?' · 📅 已排 '+esc(q.cal):q.calNote?' · ⚠️ 待確認時間':''}</div>${dupOf?`<div style="margin-top:4px"><button class="btn s g" data-merge="${q.id}" data-into="${dupOf}">🔗 疑似 48 小時內重複 · 合併至前筆</button></div>`:''}</div><span class="tag ${q.status==='已回覆'?'ok':q.status==='已成交'?'pri':'warn'}">${esc(q.status)}</span>${q.rstatus?`<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':q.rstatus==='已取消'?'bad':q.rstatus==='待報價'||q.rstatus==='待約時間'?'warn':'pri'}" style="margin-left:4px">${esc(q.rstatus)}</span>`:''}</div>`}).join('')||(apiOn()?'<div class="empty">還沒有。客戶在網站送出後，會自動出現在這裡。</div>':'<div class="empty">還沒有。客戶填好傳來後，貼上分析就會出現在這裡。</div>')}`}
 function bindReq(link){
   $('#fsend').onclick=()=>lineShare(`您好，我是${DB.settings.company||''}${DB.settings.master||''}。${apiOn()?'冷氣清洗可以點下面連結直接看價格、選時間預約；冷氣有問題或要安裝，也可以點一點說明狀況、拍照傳給我，我看完馬上回覆報價和時間，謝謝！':'麻煩您點下面連結，選一選冷氣的狀況（大約 1 分鐘），填完按送出傳給我，我看了馬上回覆報價和可以過去的時間，謝謝！'}\n${link}`);
   $('#fcopy').onclick=async()=>{try{await navigator.clipboard.writeText(link);toast('已複製連結')}catch(e){$('#rqtext').value=link;toast('無法自動複製，連結已放在下方框框')}};
@@ -1582,6 +1606,15 @@ function bindReq(link){
     if(!o){if(t.trim()){const q=parsedToReq(RepairParser.parse(t),t);DB.reqs.push(q);save();return openReq(q)}return toast('請先貼上客戶傳來的填寫單')}
     const dup=DB.reqs.find(q=>q.o.at===o.at&&q.o.phone===o.phone);if(dup)return openReq(dup);
     const q={id:uid(),got:ymd(),raw:t,o,status:'新需求'};DB.reqs.push(q);save();openReq(q)};
+  document.querySelectorAll('[data-merge]').forEach(btn=>btn.onclick=async e=>{e.stopPropagation();
+    const q=DB.reqs.find(x=>x.id===btn.dataset.merge),p=DB.reqs.find(x=>x.id===btn.dataset.into);
+    if(!q||!p)return;
+    if(!await askC(`確定把這筆（${q.got}）合併到前筆（${p.got}）並保留文字內容嗎？`))return;
+    const extra=`\n\n--- 合併自 ${q.got}（${(q.o&&q.o.src)||'其他來源'}）---\n${q.raw||''}`.trim();
+    p.raw=((p.raw||'')+'\n'+extra).trim();
+    if(!p.o.addr&&q.o.addr)p.o.addr=q.o.addr;
+    if(!p.o.phone&&q.o.phone)p.o.phone=q.o.phone;
+    DB.reqs=DB.reqs.filter(x=>x.id!==q.id);save();toast('已合併重複需求單');vReq()});
   document.querySelectorAll('[data-qid]').forEach(el=>el.onclick=()=>{const q=DB.reqs.find(x=>x.id===el.dataset.qid);if(q)openReq(q)});
   if($('#rqsync'))$('#rqsync').onclick=async()=>{$('#rqsync').disabled=true;$('#rqsync').textContent='同步中…';await syncRemote();vReq()};
   if(apiOn()&&Date.now()-(vReq._t||0)>20000){vReq._t=Date.now();syncRemote(true).then(n=>{if(cur!=='req')return;if(n){toast(`有 ${n} 筆網站新案子`);vReq()}else{const el=$('#syncinfo');if(el)el.textContent=SYNC_INFO}})}
