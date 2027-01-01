@@ -42,6 +42,7 @@ input[type=checkbox]{width:auto;margin-right:6px;transform:scale(1.2)}
 .tag.ok{background:#e3f4ea;color:var(--ok)}.tag.warn{background:#fff3dc;color:var(--warn)}.tag.bad{background:#fbe9e9;color:var(--bad)}.tag.pri{background:var(--pri2);color:var(--pri)}
 .item{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .item:first-child{border-top:0}
+details.card>summary{cursor:pointer;padding:2px 0}
 .item .t{font-weight:600}
 .big{font-size:20px;font-weight:700}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
@@ -194,8 +195,8 @@ function voiceIndex(){if(!DB.settings.shareVoice)return{on:false};
   const people=[],seen={},add=(n,p,a,u,r)=>{n=String(n||'').trim();if(!n)return;p=String(p||'').trim();const k=n+'|'+p.replace(/\D/g,'');if(seen[k]){if(!seen[k].a&&a)seen[k].a=a;return}people.push(seen[k]={n,p,a:a||'',u:u||[],r:r||''})};
   DB.customers.forEach(c=>{const reps=(DB.reports||[]).filter(r=>r.date&&((r.cid&&r.cid===c.id)||(!r.cid&&r.cName===c.name))).sort((x,y)=>x.date<y.date?1:-1);
     add(c.name,c.phone,c.addr,(c.units||[]).map(u=>({t:[u.loc,u.brand,u.model].filter(Boolean).join(' ')||'冷氣',l:u.last||'',x:unitNext(u)||''})),reps[0]?reps[0].date+' '+(reps[0].type||'施工'):'')});
-  DB.reqs.slice().reverse().forEach(q=>add(q.o.name,q.o.phone,q.o.addr));
-  const pend=DB.reqs.filter(q=>!q.cal&&q.status==='新需求'&&!['已確認','已預約','已取消'].includes(q.rstatus)).reverse().map(q=>({n:q.o.name||'沒留名字的客人',w:(q.o.svc||[]).map(k=>SVCN[k]).filter(Boolean).join('、'),d:q.slot&&q.slot.date?q.slot.date+' '+(q.slot.slot||''):''}));
+  DB.reqs.filter(q=>!junkWhy(q)).reverse().forEach(q=>add(q.o.name,q.o.phone,q.o.addr));
+  const pend=DB.reqs.filter(q=>!junkWhy(q)&&!q.cal&&q.status==='新需求'&&!['已確認','已預約','已取消'].includes(q.rstatus)).reverse().map(q=>({n:q.o.name||'沒留名字的客人',w:(q.o.svc||[]).map(k=>SVCN[k]).filter(Boolean).join('、'),d:q.slot&&q.slot.date?q.slot.date+' '+(q.slot.slot||''):''}));
   return{on:true,write:!!DB.settings.shareVoiceWrite,cal:String(DB.settings.calId||''),people,pend}}
 /* 用說的排的行程：日曆那邊已經寫好，這裡補一張需求單；在語音那邊取消的就跟著拿掉 */
 async function takeVoiceBooks(){const P=INB();if(!P||!P.voiceBooks||!DB.settings.shareVoiceWrite)return 0;let L;try{L=(await P.voiceBooks()).items||[]}catch(e){return 0}
@@ -622,7 +623,7 @@ async function openSmsList(){let j;try{j=await INB().readSms({since:Date.now()-7
 async function scanLine(out){const P=INB();if(!P||!DB.settings.inboxLine)return;const I=inb();
   const j=await P.lineMessages({since:I.lineSince||Date.now()-3*864e5});if(j.installed===false)throw new Error('這支手機沒有裝「LINE AI 回覆」');let max=I.lineSince||0;
   for(const m of (j.items||[]).slice().sort((a,b)=>a.time-b.time)){max=Math.max(max,m.time);const sid='line:'+m.time+':'+m.sender;if(I.seen[sid])continue;I.seen[sid]=1;if(!looksRepair(m.text))continue;
-    const r=RepairParser.parse(m.text,new Date(m.time));const q=addInboxReq(r,`【LINE ${fmtTs(m.time)} ${m.sender}】\n${m.text}`,'LINE',sid,{name:m.sender});if(q){oneSided(q);out.push(q)}}
+    const r=RepairParser.parse(m.text,new Date(m.time));const q=addInboxReq(r,`【LINE ${fmtTs(m.time)} ${m.sender}】\n${m.text}`,'LINE',sid,{name:m.sender});if(q){oneSided(q);if(!junkWhy(q))out.push(q)}}
   I.lineSince=max}
 /* 不整理的對象（家人、朋友）：名稱完全相同，或電話號碼相同，就不送 AI */
 function skipWho(m){const l=String(DB.settings.inboxSkipWho||'').split(/[\n,，、;；]+/).map(x=>x.trim()).filter(Boolean),dg=x=>String(x||'').replace(/\D/g,'').replace(/^886/,'0'),nm=x=>String(x||'').replace(/[\s\u200d\ufe0f\p{Extended_Pictographic}]/gu,'').toLowerCase();
@@ -719,15 +720,19 @@ function recStatusHtml(){const s=DB.settings,I=inb();if(!recFolders().length)ret
   const dg=I.recDiag;if(dg)h+=`<details style="margin-top:4px"><summary class="muted">🔍 App 在資料夾裡讀得到 ${dg.total} 個檔案（點開看最新 ${dg.newest.length} 個）</summary>${dg.newest.length?dg.newest.map(f=>`<div class="muted" style="word-break:break-all">${f.audio?'🎵':'📄'} ${esc(f.name)} · ${f.modified?esc(fmtTs(f.modified)):'沒有時間'} · ${Math.round((f.size||0)/1024)} KB · ${esc(f.mime||'')}</div>`).join(''):'<div class="muted">一個檔案都讀不到：請到 ⚙︎ 設定重新選錄音資料夾。</div>'}</details>`;
   h+=`<div class="btns"><button class="btn g s grow" id="ibrescan">重新掃描最近 3 天的錄音</button></div>`;
   return h}
-function inboxHtml(){if(!INB())return'';const s=DB.settings,I=inb(),recs=I.recs.filter(r=>r.st==='new'||r.st==='busy').slice().reverse();
+function inboxHtml(){if(!INB())return'';const s=DB.settings,I=inb();
   const on=[s.inboxSms&&'簡訊',s.inboxLine&&'LINE',recFolders().length&&'通話錄音'].filter(Boolean);
-  return`<div class="card"><h2 style="margin-bottom:4px">📥 自動收件匣</h2>
-   <div class="muted">${on.length?'正在看：'+on.join('、')+'。打開這頁會自動檢查，抓到時間就'+(s.autoCal?'直接排進日曆':'等你按排程'):'到 ⚙︎ 設定打開「自動收件匣」，選要看簡訊、LINE、通話錄音哪些。'}</div>
-   ${smsStatusHtml()}${recStatusHtml()}
-   <div class="btns"><button class="btn grow" id="ibscan">⟳ 立刻檢查</button></div>
-   ${recs.length?`<h3>新的通話錄音（${recs.length}）</h3><div class="muted">${s.inboxAutoRec?(inb().lastBatch===ymd()?'今天已經整理過一次。':`每天 ${parseInt(s.inboxHour,10)||0} 點後第一次打開 App 會自動合併整理一次（只用 1 次額度）。`):''}不是報修的會自動略過。今天 AI 還能用 ${aiLeft()} 次。</div>
+  const bad=!!(s.inboxSms&&I.smsErr)||!!(recFolders().length&&(I.recErr||!(s.geminiKey||'').trim()));
+  return`<details class="card" data-k="st" ${bad?'data-force="1"':''}><summary><b>${bad?'⚠️ 收件有問題，點開看':'📥 收件狀況'}</b> <span class="muted">${on.length?'正在看：'+on.join('、'):'還沒打開'}</span></summary>
+   <div class="muted" style="margin-top:6px">${on.length?'打開這頁會自動檢查，抓到時間就'+(s.autoCal?'直接排進日曆':'等你按排程')+'。':'到 ⚙︎ 設定打開「自動收件匣」，選要看簡訊、LINE、通話錄音哪些。'}</div>
+   ${smsStatusHtml()}${recStatusHtml()}</details>`}
+/* 還沒整理的錄音：同一支電話收成一列 */
+function recsHtml(){if(!INB())return'';const s=DB.settings,recs=inb().recs.filter(r=>r.st==='new'||r.st==='busy').slice().sort((a,b)=>b.when-a.when);if(!recs.length)return'';
+  const g=new Map();recs.forEach(r=>{const k=r.phone||r.who||r.name;if(!g.has(k))g.set(k,[]);g.get(k).push(r)});
+  return`<details class="card" data-k="rec"><summary><b>📞 還沒整理的電話錄音</b> <span class="tag warn">${recs.length} 通</span></summary>
+   <div class="muted" style="margin-top:6px">${s.inboxAutoRec?(inb().lastBatch===ymd()?'今天已經整理過一次。':`每天 ${parseInt(s.inboxHour,10)||0} 點後第一次打開 App 會自動合併整理一次（只用 1 次額度）。`):''}不是報修的會自動略過。今天 AI 還能用 ${aiLeft()} 次。</div>
    <div class="btns"><button class="btn ok grow" id="ibbatch">全部合併整理（用 1 次額度）</button></div>
-   ${recs.slice(0,15).map(r=>`<div class="item"><div class="grow"><div class="t">${esc(r.who||r.phone||r.name)}</div><div class="muted">${esc(fmtTs(r.when))} · ${Math.round(r.size/1024)} KB</div></div>${r.st==='busy'?'<span class="tag pri">整理中…</span>':`<button class="btn s" data-rec="${esc(r.sid)}">整理</button><button class="btn s g" data-recx="${esc(r.sid)}" style="margin-left:4px">略過</button>`}</div>`).join('')}`:''}</div>`}
+   ${[...g.entries()].map(([k,l])=>{const r=l[0];return`<div class="item"><div class="grow"><div class="t">${esc(r.who||r.phone||r.name)}${l.length>1?` <span class="tag">${l.length} 通</span>`:''}</div><div class="muted">${l.length>1?'最近 ':''}${esc(fmtTs(r.when))}</div></div>${l.some(x=>x.st==='busy')?'<span class="tag pri">整理中…</span>':`<button class="btn s" data-rec="${esc(r.sid)}">整理${l.length>1?'最新':''}</button><button class="btn s g" data-recx="${esc(l.map(x=>x.sid).join('\n'))}" style="margin-left:4px">略過</button>`}</div>`}).join('')}</details>`}
 function bindInbox(){if(!INB())return;$('#ibscan').onclick=()=>scanInbox(true);
   if($('#ibsms'))$('#ibsms').onclick=openSmsList;
   if($('#ibrescan'))$('#ibrescan').onclick=async()=>{try{const n=await rescanRecs();save();toast(n?`重新收進 ${n} 個錄音`:'最近 3 天沒有新的錄音檔（看狀態列的數字）')}catch(e){inb().recErr={t:Date.now(),m:e.message};save();toast(e.message)}vReq()};
@@ -738,7 +743,7 @@ function bindInbox(){if(!INB())return;$('#ibscan').onclick=()=>scanInbox(true);
   document.querySelectorAll('[data-rec]').forEach(b=>b.onclick=async()=>{const rec=inb().recs.find(r=>r.sid===b.dataset.rec);if(!rec)return;b.disabled=true;b.textContent='整理中…';
     try{const q=await processRec(rec);if(q){await autoSchedule(q);save();toast(q.cal?'已整理並排進日曆 '+q.cal:'已整理成需求單'+(q.calNote?'（'+q.calNote+'）':''));openReq(q)}else{save();toast(rec.note||'不是報修電話，已略過');vReq()}}
     catch(e){rec.st='new';save();toast(e.message);vReq()}});
-  document.querySelectorAll('[data-recx]').forEach(b=>b.onclick=()=>{const rec=inb().recs.find(r=>r.sid===b.dataset.recx);if(rec){rec.st='skip';save();vReq()}});
+  document.querySelectorAll('[data-recx]').forEach(b=>b.onclick=async()=>{const ids=b.dataset.recx.split('\n');if(ids.length>1&&!await askC(`略過這支電話的 ${ids.length} 通錄音？`))return;inb().recs.forEach(r=>{if(ids.includes(r.sid))r.st='skip'});save();vReq()});
   if(Date.now()-(bindInbox._t||0)>30000){bindInbox._t=Date.now();scanInbox(false)}}
 
 /* ========== 日曆寫入：網站來的預約走網站後台，其他都直接寫手機上的 Google 日曆 ========== */
@@ -1730,35 +1735,64 @@ async function bookCal(q,dt,tm,hrs,force){const e=calEvent(q,dt,tm,hrs);
   return{ok:false}}
 function nextSlot(o){const want=o.times||[];const map={0:'週日',6:'週六'};for(let i=1;i<=10;i++){const d=new Date();d.setDate(d.getDate()+i);const dow=d.getDay();const lab=map[dow]||'平日';
   const ok=!want.length||want.some(t=>t.startsWith(lab)||t===lab);if(ok){const t=(want.find(t=>t.startsWith(lab))||'').replace(lab,'');return{date:ymd(d),slot:t||'下午'}}}return{date:addDays(ymd(),1),slot:'下午'}}
-function vReq(){const link=formLink();
-  $('#view').innerHTML=`${apiOn()?`<div class="btns" style="margin:0 0 4px"><button class="btn grow" id="rqsync">⟳ 同步網站新案子</button></div><div class="muted" id="syncinfo" style="margin:0 0 10px">${esc(SYNC_INFO||'同步中…')}</div>`:''}
-  ${inboxHtml()}<div class="card"><h2 style="margin-bottom:4px">收到的需求</h2>${reqListHtml()}</div>
-  <div class="card"><h2>📞 電話、簡訊、LINE 報修 → 自動整理</h2><div class="muted">把客戶的簡訊或 LINE 複製貼上，或講完電話後按鍵盤上的 🎤 用講的，會自動抓出姓名、電話、地址、時間、冷氣品牌型號和問題。</div>
+let REQ_UI={tab:'todo',n:10,open:{}};
+function vReq(){const link=formLink(),draft=(()=>{try{return localStorage.getItem('acpro_psdraft')}catch(e){return''}})();
+  const sec=(k,t,h)=>`<details class="card" data-k="${k}"><summary><b>${t}</b></summary><div style="margin-top:8px">${h}</div></details>`;
+  if(draft&&REQ_UI.open.ps===undefined)REQ_UI.open.ps=true;
+  $('#view').innerHTML=`${apiOn()||INB()?`<div class="btns" style="margin:0 0 4px">${apiOn()?'<button class="btn grow" id="rqsync">⟳ 同步網站</button>':''}${INB()?'<button class="btn g grow" id="ibscan">⟳ 檢查簡訊、LINE、錄音</button>':''}</div>`:''}${apiOn()?`<div class="muted" id="syncinfo" style="margin:0 0 10px">${esc(SYNC_INFO||'同步中…')}</div>`:''}
+  <div class="card"><h2 style="margin-bottom:8px">收到的需求</h2>${reqListHtml()}</div>
+  ${recsHtml()}
+  ${sec('ps','✍️ 貼上或用講的，做成需求單',`<div class="muted">把客戶的簡訊或 LINE 複製貼上，或講完電話後按鍵盤上的 🎤 用講的，會自動抓出姓名、電話、地址、時間、冷氣品牌型號和問題。</div>
    <textarea id="pstext" placeholder="例：我姓陳，日立分離式不冷，一直閃燈，新北市板橋區文化路一段188巷12號3樓，明天下午兩點，0912-345-678" style="margin-top:8px;min-height:96px"></textarea>
    <div class="btns"><button class="btn g" id="pspaste">從剪貼簿貼上</button><button class="btn grow" id="psgo">整理成需求單</button></div>
-   <div class="btns"><button class="btn g grow" id="psai">AI 整理（較準，用 1 次額度）</button><button class="btn g grow" id="psaudio">🎧 錄音檔轉文字</button></div><div class="muted" id="psst"></div></div>
-  <div class="card"><h2>傳預約／報價連結給客戶</h2><div class="muted">把這個連結傳給客戶，客戶點一點就能把狀況說清楚${apiOn()?'、上傳照片、直接選你空著的時段，送出後會自動出現在上面的「收到的需求」':'，填完會用 LINE 傳回給你'}。${DB.settings.company||DB.settings.master?'':'<br><b>先到 ⚙︎ 設定填店名和電話</b>，表單上才會顯示你的名字。'}</div>
-   <div class="btns"><button class="btn ok grow" id="fsend">用 LINE 傳給客戶</button><button class="btn g" id="fcopy">複製連結</button><button class="btn g" id="fopen">預覽</button></div></div>
-  ${apiOn()?'<details class="card"><summary style="font-weight:700">舊版：貼上用 LINE 傳來的填寫單</summary>':'<div class="card"><h2>分析客戶傳來的填寫單</h2>'}<div class="muted">在 LINE 長按客戶傳來的填寫單 → 複製，貼到下面。</div>
+   <div class="btns"><button class="btn g grow" id="psai">AI 整理（較準，用 1 次額度）</button><button class="btn g grow" id="psaudio">🎧 錄音檔轉文字</button></div><div class="muted" id="psst"></div>`)}
+  ${sec('link','🔗 傳預約／報價連結給客戶',`<div class="muted">把這個連結傳給客戶，客戶點一點就能把狀況說清楚${apiOn()?'、上傳照片、直接選你空著的時段，送出後會自動出現在上面的「收到的需求」':'，填完會用 LINE 傳回給你'}。${DB.settings.company||DB.settings.master?'':'<br><b>先到 ⚙︎ 設定填店名和電話</b>，表單上才會顯示你的名字。'}</div>
+   <div class="btns"><button class="btn ok grow" id="fsend">用 LINE 傳給客戶</button><button class="btn g" id="fcopy">複製連結</button><button class="btn g" id="fopen">預覽</button></div>`)}
+  ${sec('old',apiOn()?'📋 舊版：貼上用 LINE 傳來的填寫單':'📋 分析客戶傳來的填寫單',`<div class="muted">在 LINE 長按客戶傳來的填寫單 → 複製，貼到下面。</div>
    <textarea id="rqtext" placeholder="貼上客戶傳來的【冷氣問題填寫單】" style="margin-top:8px"></textarea>
-   <div class="btns"><button class="btn g" id="rqpaste">從剪貼簿貼上</button><button class="btn grow" id="rqgo">分析並產生回覆</button></div>${apiOn()?'</details>':'</div>'}`;
+   <div class="btns"><button class="btn g" id="rqpaste">從剪貼簿貼上</button><button class="btn grow" id="rqgo">分析並產生回覆</button></div>`)}
+  ${inboxHtml()}`;
+  document.querySelectorAll('#view details[data-k]').forEach(d=>{const k=d.dataset.k;if(REQ_UI.open[k]||(d.dataset.force&&REQ_UI.open[k]===undefined))d.open=true;d.addEventListener('toggle',()=>{REQ_UI.open[k]=d.open})});
   bindReq(link);bindParse();bindInbox();
 }
+/* ---------- 過濾：LINE 群組、社群、廣告不是客人。只收到「已過濾」，不會直接刪 ---------- */
+const LN_UI=/^(群組|好友|LINE|Search|搜尋|聊天|社群|官方帳號|主頁|提醒|關於LINE|.{0,6}禮物|貼圖.*|主題.*|[（(]?[\d,]+[)）]?)$/i;
+const LN_GROUP=/群組|社群|社團|交流|平台|聊天室|點工|代工|工班|同業|互助|俱樂部|聯盟|公會|派工|招募|人力|官方|[（(][\d,]{1,7}[)）]\s*$/;
+const LN_TRADE=/(冷氣|空調|冷凍).{0,8}(保養|安裝|維修|修理|工程|材料|行|公司|批發)|材料行/;
+const LN_AD=/代償|借款|貸款|整合負債|高利|日領|日薪|月薪|工資|薪[:：\s]*\d|點工|缺工|缺人|徵(人|才|師傅|學徒|半技|技工)|包餐|加入群組|限時|特價/;
+const LN_AC=/冷氣|空調|冷媒|室外機|室內機|壓縮機|不冷|不涼|滴水|漏水|分離式|窗型|吊隱/;
+const LN_ASK=/(清洗|保養|安裝|維修|移機).{0,12}(多少|預約|時間|費用|價|[嗎?？])|(預約|請問|想要?|需要).{0,8}(清洗|保養|安裝|維修|移機)/;
+const LN_TECH=/https?:|API|token|git|claude|gemini|gpt|openai|模型|程式|伺服器|外掛|帳號|遊戲/i;
+const lineWho=q=>{const m=String(q.sid||'').match(/^line:\d+:([\s\S]*)$/);return m?m[1].trim():''};
+const reqText=q=>String(q.raw||'').replace(/^【[^】\n]*】\n/,'').trim();
+function junkWhy(q){if(!/^line:/.test(q.sid||'')||q.status!=='新需求'||q.cal)return'';
+  const w=lineWho(q),t=reqText(q),I=inb();
+  if((I.lineKeep||[]).includes(w))return'';if((I.lineSkip||[]).includes(w))return'你標過不是客人';
+  if(w&&DB.customers.some(c=>(c.name||'').trim()===w))return'';
+  if(LN_UI.test(w)||w.length>24||/傳送了|收回了/.test(w))return'不是人名';
+  if(LN_GROUP.test(w))return'群組或社群';if(LN_TRADE.test(w))return'同行或群組';
+  if(LN_AD.test(t)||SPAM_RE.test(t))return'廣告或徵工';
+  if(!LN_AC.test(t)&&(!LN_ASK.test(t)||LN_TECH.test(t)))return'內容跟冷氣無關';return''}
+const reqDone=q=>!!q.cal||q.status!=='新需求'||['已確認','已預約','已取消'].includes(q.rstatus);
 function reqNormPhone(p){const d=String(p||'').replace(/\D/g,'');return d.length>=8?d.slice(-8):''}
-function reqDayDiff(a,b){const da=Date.parse(a||''),db=Date.parse(b||'');return(isFinite(da)&&isFinite(db))?Math.abs(da-db)/86400000:99}
-function findReqDupMap(){
-  const map={},list=DB.reqs;
-  for(let i=list.length-1;i>=0;i--){
-    const q=list[i],ph=reqNormPhone(q.o&&q.o.phone),nm=((q.o&&q.o.name)||'').trim();
-    for(let j=i-1;j>=0;j--){
-      const p=list[j],pph=reqNormPhone(p.o&&p.o.phone),pnm=((p.o&&p.o.name)||'').trim();
-      const same=(ph&&ph===pph)||(nm&&nm!=='客戶'&&nm===pnm);
-      if(same&&reqDayDiff(q.got,p.got)<=2){map[q.id]=p.id;break}
-    }
-  }
-  return map;
-}
-function reqListHtml(){const dupMap=findReqDupMap();return`${DB.reqs.slice().reverse().map(q=>{const dupOf=dupMap[q.id];return`<div class="item" data-qid="${q.id}"><div class="grow"><div class="t">${esc(q.o.name||'客戶')} · ${esc((q.o.svc||[]).map(k=>SVCN[k]).join('、'))}</div><div class="muted">${esc(q.got)} ${esc(q.o.addr||'')}${q.slot&&q.slot.fromCustomer?' · 預約 '+esc(q.slot.date.slice(5))+' '+esc(q.slot.slot):''}${q.remote?' · 網站':''}${q.o.src&&!q.remote?' · '+esc(q.o.src):''}${q.cal?' · 📅 已排 '+esc(q.cal):q.calNote?' · ⚠️ 待確認時間':''}</div>${dupOf?`<div style="margin-top:4px"><button class="btn s g" data-merge="${q.id}" data-into="${dupOf}">🔗 疑似 48 小時內重複 · 合併至前筆</button></div>`:''}</div><span class="tag ${q.status==='已回覆'?'ok':q.status==='已成交'?'pri':'warn'}">${esc(q.status)}</span>${q.rstatus?`<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':q.rstatus==='已取消'?'bad':q.rstatus==='待報價'||q.rstatus==='待約時間'?'warn':'pri'}" style="margin-left:4px">${esc(q.rstatus)}</span>`:''}</div>`}).join('')||(apiOn()?'<div class="empty">還沒有。客戶在網站送出後，會自動出現在這裡。</div>':'<div class="empty">還沒有。客戶填好傳來後，貼上分析就會出現在這裡。</div>')}`}
+/* 同一位客人（同電話、同 LINE 名稱或同姓名）收成一張卡 */
+function reqGroups(list){const by=new Map(),out=[];list.forEach(q=>{const nm=((q.o&&q.o.name)||'').trim(),ks=[reqNormPhone(q.o&&q.o.phone)&&'p'+reqNormPhone(q.o.phone),lineWho(q)&&'n'+lineWho(q),nm&&nm!=='客戶'&&!/先生\/小姐$/.test(nm)&&'n'+nm].filter(Boolean);
+    let g=ks.map(k=>by.get(k)).find(x=>x&&!(reqNormPhone(q.o.phone)&&x.ph&&x.ph!==reqNormPhone(q.o.phone)));
+    if(!g){g={l:[],ph:''};out.push(g)}g.l.push(q);g.ph=g.ph||reqNormPhone(q.o.phone);ks.forEach(k=>{if(!by.has(k))by.set(k,g)})});return out.map(g=>g.l)}
+function reqTags(q){return(q.status!=='新需求'?`<span class="tag ${q.status==='已成交'?'pri':'ok'}">${esc(q.status)}</span>`:'')+(q.rstatus?`<span class="tag ${q.rstatus==='已確認'||q.rstatus==='已預約'?'ok':q.rstatus==='已取消'?'bad':q.rstatus==='待報價'||q.rstatus==='待約時間'?'warn':'pri'}" style="margin-left:4px">${esc(q.rstatus)}</span>`:'')}
+function reqSub(q){return[String(q.got||'').slice(5).replace('-','/'),q.remote?'網站':q.o.src,q.o.addr,q.cal?'📅 已排 '+q.cal:q.slot&&q.slot.fromCustomer?'想約 '+q.slot.date.slice(5).replace('-','/')+' '+q.slot.slot:''].filter(Boolean).map(esc).join(' · ')}
+function reqCard(l,tab){const q=l[0],svc=[...new Set(l.flatMap(x=>x.o.svc||[]))].filter((k,i,a)=>k!=='other'||a.length===1).map(k=>SVCN[k]).join('、'),t=reqText(q).replace(/\s+/g,' '),ids=l.map(x=>x.id).join(',');
+  const show=tab==='junk'?lineWho(q)||q.o.name:q.o.name;
+  return`<div class="item" style="align-items:flex-start"><div class="grow" style="min-width:0"><div data-qid="${q.id}"><div class="t" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(show||'客戶')}${tab==='junk'?'':' · '+esc(svc)}</div>
+   <div class="muted">${tab==='junk'?`<span class="tag">${esc(junkWhy(q))}</span> `:''}${reqSub(q)}</div>${t&&!q.remote?`<div style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.slice(0,80))}</div>`:''}</div>
+   ${l.length>1?`<details style="margin-top:4px"><summary class="muted">還有 ${l.length-1} 則</summary>${l.slice(1).map(x=>`<div data-qid="${x.id}" style="padding:6px 0;border-top:1px solid var(--line)"><div class="muted">${reqSub(x)}</div><div style="font-size:13px;word-break:break-all">${esc(reqText(x).slice(0,80))}</div></div>`).join('')}${tab==='todo'?`<button class="btn s g" data-merge="${ids}" style="margin-top:6px">合併成一筆</button>`:''}</details>`:''}</div>
+   <div style="text-align:right;flex:none">${reqTags(q)}${tab==='junk'?`<button class="btn s g" data-keep="${ids}">是客人</button>`:tab==='todo'&&lineWho(q)?`<button class="btn s g" data-junk="${ids}">不是客人</button>`:''}</div></div>`}
+function reqListHtml(){const B={todo:[],done:[],junk:[]};DB.reqs.slice().reverse().forEach(q=>B[junkWhy(q)?'junk':reqDone(q)?'done':'todo'].push(q));
+  const G={todo:reqGroups(B.todo),done:reqGroups(B.done),junk:reqGroups(B.junk)};if(!G[REQ_UI.tab].length&&REQ_UI.tab==='junk')REQ_UI.tab='todo';const tab=REQ_UI.tab,g=G[tab];
+  const empty={todo:apiOn()?'沒有待處理的。客戶在網站送出後，會自動出現在這裡。':'沒有待處理的。',done:'還沒有已排或已回覆的。',junk:''};
+  return`<div class="chips">${[['todo','待處理'],['done','已排・已回覆'],['junk','已過濾']].filter(([k])=>k!=='junk'||g===G.junk||G.junk.length).map(([k,n])=>`<button class="chip ${tab===k?'on':''}" data-rt="${k}">${n} ${G[k].length}</button>`).join('')}</div>
+   ${tab==='junk'?`<div class="muted">LINE 群組、廣告、跟冷氣無關的訊息放這裡，不吵你。有弄錯的按「是客人」，以後他的訊息都會留著。App 不會自己刪，要清再按下面。</div><div class="btns"><button class="btn s r" id="junkdel">全部刪除（${B.junk.length} 則）</button></div>`:''}
+   ${g.slice(0,REQ_UI.n).map(l=>reqCard(l,tab)).join('')||`<div class="empty">${empty[tab]}</div>`}${g.length>REQ_UI.n?`<button class="btn g full" id="rqmore">再看 ${Math.min(10,g.length-REQ_UI.n)} 位（還有 ${g.length-REQ_UI.n}）</button>`:''}`}
 function bindReq(link){
   $('#fsend').onclick=()=>lineShare(`您好，我是${DB.settings.company||''}${DB.settings.master||''}。${apiOn()?'冷氣清洗可以點下面連結直接看價格、選時間預約；冷氣有問題或要安裝，也可以點一點說明狀況、拍照傳給我，我看完馬上回覆報價和時間，謝謝！':'麻煩您點下面連結，選一選冷氣的狀況（大約 1 分鐘），填完按送出傳給我，我看了馬上回覆報價和可以過去的時間，謝謝！'}\n${link}`);
   $('#fcopy').onclick=async()=>{try{await navigator.clipboard.writeText(link);toast('已複製連結')}catch(e){$('#rqtext').value=link;toast('無法自動複製，連結已放在下方框框')}};
@@ -1768,15 +1802,18 @@ function bindReq(link){
     if(!o){if(t.trim()){const q=parsedToReq(RepairParser.parse(t),t);DB.reqs.push(q);save();return openReq(q)}return toast('請先貼上客戶傳來的填寫單')}
     const dup=DB.reqs.find(q=>q.o.at===o.at&&q.o.phone===o.phone);if(dup)return openReq(dup);
     const q={id:uid(),got:ymd(),raw:t,o,status:'新需求'};DB.reqs.push(q);save();openReq(q)};
-  document.querySelectorAll('[data-merge]').forEach(btn=>btn.onclick=async e=>{e.stopPropagation();
-    const q=DB.reqs.find(x=>x.id===btn.dataset.merge),p=DB.reqs.find(x=>x.id===btn.dataset.into);
-    if(!q||!p)return;
-    if(!await askC(`確定把這筆（${q.got}）合併到前筆（${p.got}）並保留文字內容嗎？`))return;
-    const extra=`\n\n--- 合併自 ${q.got}（${(q.o&&q.o.src)||'其他來源'}）---\n${q.raw||''}`.trim();
-    p.raw=((p.raw||'')+'\n'+extra).trim();
-    if(!p.o.addr&&q.o.addr)p.o.addr=q.o.addr;
-    if(!p.o.phone&&q.o.phone)p.o.phone=q.o.phone;
-    DB.reqs=DB.reqs.filter(x=>x.id!==q.id);save();toast('已合併重複需求單');vReq()});
+  document.querySelectorAll('[data-rt]').forEach(b=>b.onclick=()=>{REQ_UI.tab=b.dataset.rt;REQ_UI.n=10;vReq()});
+  if($('#rqmore'))$('#rqmore').onclick=()=>{REQ_UI.n+=10;vReq()};
+  const pick=v=>v.split(',').map(id=>DB.reqs.find(x=>x.id===id)).filter(Boolean);
+  const mark=(v,to,from)=>{const I=inb(),w=[...new Set(pick(v).map(lineWho).filter(Boolean))];I[to]=[...new Set((I[to]||[]).concat(w))];I[from]=(I[from]||[]).filter(x=>!w.includes(x));save();vReq();return w[0]||''};
+  document.querySelectorAll('[data-junk]').forEach(b=>b.onclick=()=>{const w=mark(b.dataset.junk,'lineSkip','lineKeep');toast(`「${w.slice(0,12)}」移到已過濾，以後也不會吵你`)});
+  document.querySelectorAll('[data-keep]').forEach(b=>b.onclick=()=>{const w=mark(b.dataset.keep,'lineKeep','lineSkip');toast(`「${w.slice(0,12)}」放回待處理，以後都會留著`)});
+  if($('#junkdel'))$('#junkdel').onclick=async()=>{const n=DB.reqs.filter(junkWhy).length;if(!await askC(`刪除已過濾的 ${n} 則？刪了不能復原（LINE 裡的訊息不受影響）。`))return;DB.reqs=DB.reqs.filter(q=>!junkWhy(q));REQ_UI.tab='todo';save();vReq();toast('已刪除')};
+  document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=async()=>{const l=pick(b.dataset.merge);if(l.length<2)return;if(!await askC(`把 ${l.length} 則合併成一筆？文字都會保留。`))return;
+    const p=l.find(x=>x.remote)||l[0],rest=l.filter(x=>x!==p&&!x.remote);if(!rest.length)return toast('都是網站案子，不能合併');
+    rest.forEach(q=>{p.raw=((p.raw||'')+`\n\n--- 合併自 ${q.got}（${(q.o&&q.o.src)||'其他來源'}）---\n${q.raw||''}`).trim();['addr','phone','name','brand','model','units'].forEach(k=>{if(!p.o[k]&&q.o[k])p.o[k]=q.o[k]});if(!p.slot&&q.slot)p.slot=q.slot;
+      const sv=[...new Set([...(p.o.svc||[]),...(q.o.svc||[])])];p.o.svc=sv.length>1?sv.filter(k=>k!=='other'):sv});
+    delete p.sel;DB.reqs=DB.reqs.filter(x=>!rest.includes(x));save();toast('已合併成一筆');vReq()});
   document.querySelectorAll('[data-qid]').forEach(el=>el.onclick=()=>{const q=DB.reqs.find(x=>x.id===el.dataset.qid);if(q)openReq(q)});
   if($('#rqsync'))$('#rqsync').onclick=async()=>{$('#rqsync').disabled=true;$('#rqsync').textContent='同步中…';await syncRemote();vReq()};
   if(apiOn()&&Date.now()-(vReq._t||0)>20000){vReq._t=Date.now();syncRemote(true).then(n=>{if(cur!=='req')return;if(n){toast(`有 ${n} 筆網站新案子`);vReq()}else{const el=$('#syncinfo');if(el)el.textContent=SYNC_INFO}})}
