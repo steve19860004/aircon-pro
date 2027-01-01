@@ -65,12 +65,13 @@ details.card>summary{cursor:pointer;padding:2px 0}
 .meter{height:10px;background:#e8edf2;border-radius:6px;overflow:hidden}
 .meter i{display:block;height:100%;width:0;background:var(--ok);transition:width .08s}
 canvas.spec{width:100%;height:160px;background:#fff;border:1px solid var(--line);border-radius:8px}
+img[src^="ph:"]{content:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 76 76'%3E%3Crect width='76' height='76' fill='%23e6f0fb'/%3E%3Ctext x='38' y='50' font-size='34' text-anchor='middle' fill='%230b6bcb'%3E☁%3C/text%3E%3C/svg%3E")}
 .empty{text-align:center;color:var(--sub);padding:24px 8px}
 .warnbox{background:#fff8e6;border:1px solid #f1d48a;border-radius:10px;padding:8px 10px;font-size:13px;color:#7a5a00}
 </style>
 </head>
 <body>
-<header><h1 id="ttl">冷氣師傅助手</h1><button id="gear" aria-label="設定">⚙︎</button></header>
+<header><h1 id="ttl">冷氣師傅助手</h1><button id="cloudb" aria-label="雲端同步" style="display:none;font-size:18px">☁</button><button id="gear" aria-label="設定">⚙︎</button></header>
 <main id="view"></main>
 <nav id="nav">
   <button data-v="quotes"><b>🧾</b>報價單</button>
@@ -91,6 +92,7 @@ canvas.spec{width:100%;height:160px;background:#fff;border:1px solid var(--line)
 const KEY='acpro_v1';
 const $=s=>document.querySelector(s);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+/* @共用開始：電腦後台 Admin.html 會抽出這段，改完要跑 node backend/build-admin.mjs */
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0};
 const money=n=>'$'+Math.round(n).toLocaleString('zh-TW');
@@ -98,12 +100,14 @@ function ymd(d=new Date()){const z=new Date(d.getTime()-d.getTimezoneOffset()*60
 function addMonths(s,m){const d=new Date(s+'T00:00:00');d.setMonth(d.getMonth()+Number(m||0));return ymd(d)}
 function addDays(s,n){const d=new Date(s+'T00:00:00');d.setDate(d.getDate()+n);return ymd(d)}
 function daysBetween(a,b){return Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/864e5)}
+/* @共用結束 */
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2600)}
 const isNative=()=>!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
 const plug=n=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins[n];
 
 /* 2026 行情建議價（2026-11 整理：PRO360 2026 價目統計、冷氣行公開價目、電商安裝經驗分享） */
 const PRICE_VER=3;
+/* @共用開始：電腦後台 Admin.html 會抽出這段，改完要跑 node backend/build-admin.mjs */
 const PRICE_DEF=[
  {g:'基本安裝',k:'s1',n:'分離式安裝 2.2–2.9kW',p:4500,r:'行情約 3,500–6,000'},
  {g:'基本安裝',k:'s2',n:'分離式安裝 3.0–4.5kW',p:5500,r:'行情約 4,000–7,000'},
@@ -150,6 +154,7 @@ const PRICE_DEF=[
  {g:'清洗維修',k:'capRep',n:'啟動電容更換',p:1800,r:'依零件自訂'},
  {g:'清洗維修',k:'drainClr',n:'排水管疏通',p:800,r:'依現場自訂'},
  {g:'清洗維修',k:'leakFix',n:'冷媒洩漏檢修（抓漏）',p:2500,r:'依現場自訂'}];
+/* @共用結束 */
 /* v1 舊預設值：使用者沒改過的就自動換成新行情 */
 const OLD_V1={incl:4,gpm:20,high:1500,rack:1500,circB:1500,circM:150,old:1000,hole:800,cover:150,wash:2500,check:800};
 const GEMINI_DEF='gemini-3.5-flash-lite';
@@ -174,7 +179,7 @@ const IDB={db:null,open(){return new Promise((res,rej)=>{try{const r=indexedDB.o
   get(k){return new Promise((res,rej)=>{const r=this.tx('readonly').get(k);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})},
   set(k,v){return new Promise((res,rej)=>{const r=this.tx('readwrite').put(v,k);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}};
 let saveT=null;
-function save(){clearTimeout(saveT);saveT=setTimeout(saveNow,250)}
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>{saveT=null;saveNow()},250)}
 /* 給「LINE AI 回覆」的客戶摘要：存檔後交給原生程式，由它只開放給 LINE AI 回覆查（不含電話、完整地址） */
 let lineAiT=null;
 function lineAiIndex(){if(DB.settings.shareLineAi===false)return[];
@@ -204,7 +209,7 @@ async function takeVoiceBooks(){const P=INB();if(!P||!P.voiceBooks||!DB.settings
   if(ch){save();if(cur==='req')vReq()}if(n)toast(`收到 ${n} 筆用說的排的行程，已做成需求單`);return n}
 let voiceT=null;
 function pushVoice(){const P=INB();if(!P||!P.saveVoiceIndex)return;clearTimeout(voiceT);voiceT=setTimeout(()=>{try{P.saveVoiceIndex({json:JSON.stringify(voiceIndex())}).catch(()=>{})}catch(e){}},400)}
-async function saveNow(){pushLineAi();pushVoice();if(IDB.db){try{await IDB.set('db',JSON.parse(JSON.stringify(DB)));return}catch(e){toast('儲存失敗：'+e.message);return}}
+async function saveNow(fromCloud){pushLineAi();pushVoice();if(!fromCloud)cloudSoon();if(IDB.db){try{await IDB.set('db',JSON.parse(JSON.stringify(DB)));return true}catch(e){toast('儲存失敗：'+e.message);return false}}
   try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){toast('儲存失敗（空間不足？照片太多可先刪除）')}}
 async function initStore(){try{await IDB.open();const v=await IDB.get('db');if(v){DB=fromSaved(v)}else{await IDB.set('db',JSON.parse(JSON.stringify(DB)))}
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}}catch(e){IDB.db=null}}
@@ -214,8 +219,10 @@ const P=k=>{const x=DB.prices.find(p=>p.k===k);return x?num(x.p):0};
 function priceGroups(){const m=new Map();DB.prices.forEach(p=>{if(!m.has(p.g))m.set(p.g,[]);m.get(p.g).push(p)});return[...m]}
 const PN=k=>{const x=DB.prices.find(p=>p.k===k);return x?x.n:k};
 
+/* @共用開始：電腦後台 Admin.html 會抽出這段，改完要跑 node backend/build-admin.mjs */
 function b64ToBytes(b){const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u}
 function bytesToB64(u){let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
+/* @共用結束 */
 async function shareFile(b64,mime,name,text){
   if(isNative()&&plug('Filesystem')&&plug('Share')){
     try{const r=await plug('Filesystem').writeFile({path:name,data:b64,directory:'CACHE'});
@@ -745,8 +752,9 @@ async function checkOldCal(){const I=inb();if(!INB()||I.calChk)return;const hit=
   if(!hit.length){I.calChk=1;save();return}
   const lost=[];for(const q of hit){const a=new Date(q.cal.replace(' ','T')+':00').getTime();if(isNaN(a))continue;const j=await INB().findEvents({start:a-60e3,end:a+60e3});if(!(j.items||[]).some(e=>e.start===a&&/【/.test(e.title||'')))lost.push(q)}
   I.calChk=1;save();if(!lost.length)return;
+  const multi=cloudOn(); /* 雲端同步：別支手機排的，這支的日曆本來就可能沒有，按取消就什麼都不動 */
   const list=lost.slice(0,8).map(q=>`・${q.cal.slice(5)} ${q.o.name||'客戶'}`).join('\n');
-  if(!await askC(`這 ${lost.length} 筆顯示「已排」，但手機日曆裡找不到：\n${list}${lost.length>8?'\n…':''}\n\n要現在補進日曆嗎？（按取消會放回「待處理」）`)){lost.forEach(q=>{q.cal='';q.calNote='日曆裡沒有這筆，請確認後再排'});save();if(cur==='req')vReq();return}
+  if(!await askC(`這 ${lost.length} 筆顯示「已排」，但手機日曆裡找不到：\n${list}${lost.length>8?'\n…':''}\n\n要現在補進這支手機的日曆嗎？${multi?'\n（如果是別支手機排的，請按取消，資料不會動）':'（按取消會放回「待處理」）'}`)){if(multi)return;lost.forEach(q=>{q.cal='';q.calNote='日曆裡沒有這筆，請確認後再排'});save();if(cur==='req')vReq();return}
   let n=0;for(const q of lost){const[d,t]=q.cal.split(' ');try{const r=await calInsert(calEvent(q,d,t,jobHours(q,d,t,analyze(q.o))),false,q);if(r.ok){n++;continue}q.calNote='撞期：'+(r.conflict||[]).map(x=>x.title).join('、')}catch(e){q.calNote='排程失敗：'+e.message}q.cal=''}
   save();if(cur==='req')vReq();toast(`補進日曆 ${n} 筆${n<lost.length?`，${lost.length-n} 筆放回待處理`:''}`)}
 const phoneCal=()=>isNative()&&!!INB();
@@ -791,14 +799,31 @@ function go(v){cur=v;document.querySelectorAll('#nav button').forEach(b=>b.class
   ({quotes:vQuotes,survey:vSurvey,care:vCare,codes:vCodes,diag:vDiag,req:vReq,settings:vSettings})[v]();window.scrollTo(0,0)}
 $('#nav').onclick=e=>{const b=e.target.closest('button');if(b)go(b.dataset.v)};
 $('#gear').onclick=()=>go('settings');
+$('#cloudb').onclick=()=>Object.keys(SY.conf).length?openConf():(go('settings'),$('#cloudCard').scrollIntoView(),cloudSync(true));
 function openSheet(html){$('#sheetIn').innerHTML=html;$('#sheet').classList.add('open');$('#sheetIn').scrollTop=0}
 function closeSheet(){$('#sheet').classList.remove('open');$('#sheetIn').innerHTML=''}
 $('#sheet').onclick=e=>{if(e.target.id==='sheet')closeSheet()};
 
 /* ========== 報價單 ========== */
+/* @共用開始：電腦後台 Admin.html 會抽出這段，改完要跑 node backend/build-admin.mjs */
 const ST={draft:['草稿',''],sent:['已送出','pri'],accepted:['已接受','ok'],declined:['已拒絕','bad'],unpaid:['未付款','warn'],paid:['已付款','ok']};
 function qTotals(q){const sub=(q.items||[]).reduce((s,i)=>s+num(i.qty)*num(i.price),0);const disc=num(q.discount);const after=Math.max(0,sub-disc);const tax=Math.round(after*num(q.tax)/100);return{sub,disc,tax,total:after+tax}}
 function overdue(q){return q.type==='I'&&q.status!=='paid'&&q.due&&q.due<ymd()}
+/* 固定格式的 JSON：欄位照順序排，內容一樣字串就一樣 */
+function canonJson(o,f){const g=v=>{if(typeof v==='string')return f?f(v):v;if(!v||typeof v!=='object')return v;if(Array.isArray(v))return v.map(x=>x===undefined?null:g(x));const r={};Object.keys(v).sort().forEach(k=>{if(v[k]!==undefined)r[k]=g(v[k])});return r};return JSON.stringify(g(o))}
+function strHash(s){let a=0xdeadbeef,b=0x41c6ce57;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677)}a=Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909);b=Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909);return 4294967296*(2097151&b)+(a>>>0)}
+/* 兩邊都改過時，列出不一樣的地方 */
+const FNAME={cName:'客戶',cPhone:'電話',cAddr:'地址',items:'項目',discount:'折扣',tax:'稅率',note:'備註',status:'狀態',paidDate:'收款日',due:'付款期限',date:'日期',no:'單號',photos:'照片',sig:'簽名',name:'姓名',phone:'電話',addr:'地址',memo:'備註',units:'冷氣',type:'類型',found:'處理內容',advice:'建議',before:'施工前照片',after:'施工後照片',company:'店名',master:'師傅',bank:'付款資訊',terms:'條款',slot:'預約時間',reply:'回覆',cal:'已排日曆'};
+const KNAME={quotes:'單據',customers:'客戶',reports:'工作報告',reqs:'需求單',codes:'故障碼筆記',settings:'店家資料',prices:'價格表'};
+function confVal(f,v){if(v===undefined||v===null||v==='')return'（空白）';if(f==='status'&&ST[v])return ST[v][0];if(f==='sig')return'有簽名';
+  if(Array.isArray(v)){if(!v.length)return'（沒有）';if(typeof v[0]==='string')return/^(ph:|data:)/.test(v[0])?v.length+' 張':v.join('、');if(f==='items')return v.map(i=>`${i.name} ×${i.qty} ${money(num(i.price))}`).join('\n');if(f==='units')return v.map(u=>[u.loc,u.brand,u.model,u.last&&'上次 '+u.last].filter(Boolean).join(' ')).join('\n');return v.length+' 項'}
+  if(typeof v==='object')return Object.values(v).filter(x=>typeof x!=='object').join(' ').slice(0,80);return String(v).slice(0,200)}
+function confHtml(k,a,b,an,bn){const kd=k.split(':')[0],o=a||b||{};const nm=[o.no,o.cName||o.name||(o.o&&o.o.name)].filter(Boolean).join(' ');
+  const F=[...new Set([...Object.keys(a||{}),...Object.keys(b||{})])].filter(f=>f!=='created'&&canonJson((a||{})[f]??null)!==canonJson((b||{})[f]??null));
+  const pn=f=>{if(kd==='prices'){const p=PRICE_DEF.find(x=>x.k===f);if(p)return p.n}return FNAME[f]||f};
+  return`<h3 style="margin-top:0">${esc(KNAME[kd]||'')}　${esc(nm)}</h3>`+(!a||!b?`<div>${esc(a?an:bn)}：有修改<br>${esc(a?bn:an)}：已刪除</div>`:
+   F.map(f=>`<div style="margin:8px 0"><div class="muted">${esc(pn(f))}</div><div class="row" style="align-items:flex-start"><div><b style="font-size:12px">${esc(an)}</b><div style="white-space:pre-wrap">${esc(confVal(f,a[f]))}</div></div><div><b style="font-size:12px">${esc(bn)}</b><div style="white-space:pre-wrap">${esc(confVal(f,b[f]))}</div></div></div></div>`).join(''))}
+/* @共用結束 */
 function nextNo(type){const pre=type==='I'?DB.settings.prefixI:DB.settings.prefixE;const d=ymd().replace(/-/g,'').slice(2);const base=(pre||'')+d+'-';
   let n=1;while(DB.quotes.some(q=>q.no===base+String(n).padStart(2,'0')))n++;return base+String(n).padStart(2,'0')}
 function newQuote(o={}){return Object.assign({id:uid(),type:'E',no:nextNo(o.type||'E'),date:ymd(),due:'',cName:'',cPhone:'',cAddr:'',items:[],discount:0,tax:num(DB.settings.tax),note:'',photos:[],sig:'',status:'draft',paidDate:'',created:Date.now()},o)}
@@ -879,15 +904,19 @@ function editQuote(q,isNew){
   if($('#qdup'))$('#qdup').onclick=()=>{collect();editQuote(newQuote(Object.assign(JSON.parse(JSON.stringify(q)),{id:uid(),no:nextNo(q.type),date:ymd(),status:q.type==='I'?'unpaid':'draft',sig:'',paidDate:'',created:Date.now()})),true)};
   if($('#qdel'))$('#qdel').onclick=async()=>{if(await askC('確定刪除 '+q.no+'？')){DB.quotes=DB.quotes.filter(x=>x.id!==q.id);save();closeSheet();vQuotes()}};
 }
+/* @共用開始：電腦後台 Admin.html 會抽出這段，改完要跑 node backend/build-admin.mjs */
 function docName(q){return(q.type==='I'?'請款單-':'估價單-')+q.no+(q.cName?'-'+q.cName:'')}
+/* @共用結束 */
 function docText(q){const s=DB.settings;return`${s.company||s.master||''} ${q.type==='I'?'請款單':'估價單'} ${q.no}，總計 ${money(qTotals(q).total)}`}
 function sigPad(cv,init){const r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1;cv.width=r.width*dpr;cv.height=r.height*dpr;const x=cv.getContext('2d');x.scale(dpr,dpr);x.lineWidth=2.4;x.lineCap='round';x.lineJoin='round';x.strokeStyle='#111';
-  let dirty=!!init,drawing=false;if(init){const im=new Image();im.onload=()=>x.drawImage(im,0,0,r.width,r.height);im.src=init}
+  let dirty=!!init,touched=false,drawing=false;if(init&&!isPh(init)){const im=new Image();im.onload=()=>x.drawImage(im,0,0,r.width,r.height);im.src=init}
   const pos=e=>{const b=cv.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top]};
-  cv.onpointerdown=e=>{drawing=true;dirty=true;cv.setPointerCapture(e.pointerId);const[a,b]=pos(e);x.beginPath();x.moveTo(a,b)};
+  cv.onpointerdown=e=>{drawing=true;dirty=touched=true;cv.setPointerCapture(e.pointerId);const[a,b]=pos(e);x.beginPath();x.moveTo(a,b)};
   cv.onpointermove=e=>{if(!drawing)return;const[a,b]=pos(e);x.lineTo(a,b);x.stroke()};cv.onpointerup=cv.onpointercancel=()=>drawing=false;
-  return{clear(){x.clearRect(0,0,cv.width,cv.height);dirty=false},data(){return dirty?cv.toDataURL('image/png'):''}}}
+  /* 沒重簽就回傳原本的圖：不會越存越糊，也不會讓同步以為簽名改過 */
+  return{clear(){x.clearRect(0,0,cv.width,cv.height);dirty=false;touched=true},data(){return!touched?(init||''):dirty?cv.toDataURL('image/png'):''}}}
 
+/* @共用開始：電腦後台 Admin.html 會抽出這段，改完要跑 node backend/build-admin.mjs */
 /* 單據繪製（A4 150dpi） */
 function wrap(ctx,t,w){const out=[];String(t||'').split('\n').forEach(par=>{let line='';for(const ch of par){if(ctx.measureText(line+ch).width>w&&line){out.push(line);line=ch}else line+=ch}out.push(line)});return out}
 function renderDoc(q,receipt){
@@ -945,6 +974,8 @@ function canvasToPdf(cv){
   const xref=len;let xr='xref\n0 '+(objCount+1)+'\n0000000000 65535 f \n';for(let i=1;i<=objCount;i++)xr+=String(offs[i]).padStart(10,'0')+' 00000 n \n';
   push(xr+'trailer\n<< /Size '+(objCount+1)+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF');
   const out=new Uint8Array(len);let o=0;chunks.forEach(c=>{out.set(c,o);o+=c.length});return out}
+
+/* @共用結束 */
 
 /* ========== 勘查估價 ========== */
 let SV=null;
@@ -1378,15 +1409,17 @@ function vSettings(){const s=DB.settings;const f=(k,l,t='text',ph='')=>`<label>$
   <div class="card"><h2>一鍵匯入設定碼</h2><div class="muted">有人給你「ACSETUP:」開頭的設定碼，貼在這裡就會自動填好網站聯動、店家資料和價格。</div>
   <textarea id="setupCode" placeholder="ACSETUP:…" style="margin-top:8px;min-height:60px"></textarea>
   <div class="btns"><button class="btn g" id="setupPaste">從剪貼簿貼上</button><button class="btn grow" id="setupGo">匯入</button></div></div>
+  ${cloudCard()}
   <div class="card"><h2>網站聯動（客戶線上填單、預約）</h2><div class="muted">照「網站後台設定教學」部署好 Google 後台後，把網址和 App 金鑰貼在這裡。客戶在網站送出的單子、照片、預約時段，就會自動出現在「需求單」。</div>
   ${f('apiUrl','後台網址','url','https://script.google.com/macros/s/…/exec')}${f('apiKey','App 金鑰','password')}${f('siteUrl','你的服務網站網址（選填）','url','https://…')}
   <div class="muted" style="margin-top:10px">清洗活動價：分享給客人的預約連結會帶上活動價（掛洗、拆洗、窗型，用逗號隔開），過了結束日自動恢復原價；不辦活動就清空。</div>${f('promoPP','活動價（掛洗,拆洗,窗型）','text','1000,2000,1500')}${f('promoStart','活動開始日','date')}${f('promoEnd','活動結束日','date')}
   <button class="btn g s" id="atest" style="margin-top:8px">測試連線</button> <span id="ares" class="muted"></span></div>
   <div class="card"><h2>AI（故障碼、聲音診斷、錄音整理）</h2>${f('geminiKey','Gemini API 金鑰','password','AIza…')}${f('model','模型名稱（留空＝預設 '+GEMINI_DEF+'）')}
   <div class="muted">到 Google AI Studio 免費申請金鑰。金鑰只存在這支手機裡。</div><button class="btn g s" id="ktest" style="margin-top:8px">測試金鑰</button> <span id="kres" class="muted"></span></div>
-  <div class="card"><h2>備份</h2><div class="muted">所有資料只存在這支手機。換手機或清除資料前請先備份。</div>
+  <div class="card"><h2>備份</h2><div class="muted">${SY.key?'已開雲端同步，資料會存到你的 Google 雲端硬碟。這裡可以另外匯出一份檔案自己保管。':'所有資料只存在這支手機。換手機或清除資料前請先備份。'}</div>
   <div class="btns"><button class="btn grow" id="bk">匯出備份</button><button class="btn g grow" id="rs">從備份還原</button></div></div>
-  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 v1.7 · 免 Root · 資料不上傳</div>`;
+  <div class="muted" style="text-align:center;margin:10px 0">冷氣師傅助手 · 免 Root · ${SY.key?'資料同步到你自己的 Google 雲端硬碟':'資料只存在這支手機'}</div>`;
+  bindCloud();
   $('#view').onchange=e=>{const t=e.target;if(t.dataset.sb===undefined)return;s[t.dataset.sb]=t.checked;save();
     if(t.checked&&t.dataset.sb==='shareVoiceWrite'){if(!s.shareVoice){s.shareVoice=true;const o=$('#view').querySelector('[data-sb=shareVoice]');if(o)o.checked=true;save()}if(INB())INB().listCalendars().catch(()=>toast('還沒有日曆權限，打開後才排得進去'))}
     if(!t.checked&&t.dataset.sb==='shareVoice'&&s.shareVoiceWrite){s.shareVoiceWrite=false;const o=$('#view').querySelector('[data-sb=shareVoiceWrite]');if(o)o.checked=false;save()}
@@ -1490,6 +1523,123 @@ function renderReport(r){
   y+=30;F(20);x.fillStyle='#9aa8b6';x.fillText('本報告由冷氣師傅助手產生',M,y);y+=50;
   const o=document.createElement('canvas');o.width=W;o.height=Math.max(1754,Math.ceil(y));const g=o.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,o.height);g.drawImage(c,0,0);return o}
 
+/* ========== 雲端同步（自己的 Google 雲端硬碟，要配對才會啟用） ==========
+   SY 存在 IndexedDB 的 'cloud'，不放進 DB，匯出備份時不會帶到金鑰。
+   base：每筆「最後一次跟雲端一致」的版本和內容雜湊，用來判斷誰改過；conf：兩邊都改過、等師傅選的。 */
+const CLOUD_SET=['company','master','phone','line','address','taxId','bank','terms','prefixE','prefixI','tax','careMonths','careMsg','siteUrl','promoPP','promoStart','promoEnd'];
+const CLOUD_KINDS=['quotes','customers','reports','reqs','codes'];
+const syNew=()=>({key:'',rev:0,base:{},conf:{},rej:{},up:{},last:0,err:'',left:0});
+let SY=syNew(),cloudT=null,cloudRun=null,cloudPh='';
+const cloudOn=()=>!!(SY.key&&apiOn()&&IDB.db);
+const sheetOpen=()=>$('#sheet').classList.contains('open');
+async function syLoad(){if(!IDB.db)return;try{const v=await IDB.get('cloud');if(v)SY=Object.assign(syNew(),v)}catch(e){}}
+async function sySave(){if(IDB.db)await IDB.set('cloud',JSON.parse(JSON.stringify(SY)))}
+const PHASH=new Map(),PHREV=new Map();
+async function phHash(s){let h=PHASH.get(s);if(h)return h;const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));h=[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');PHASH.set(s,h);PHREV.set(h,s);return h}
+const isPh=s=>typeof s==='string'&&/^ph:[0-9a-f]{64}$/.test(s),isImg=s=>typeof s==='string'&&/^data:image\//.test(s);
+/* 走過物件裡每個字串；fn 有回傳值就換掉 */
+function walkStr(o,fn){if(!o||typeof o!=='object')return;for(const k of Object.keys(o)){const v=o[k];if(typeof v==='string'){const r=fn(v);if(r!==undefined)o[k]=r}else walkStr(v,fn)}}
+/* 轉成上傳用的固定格式：照片換成 ph:雜湊值，欄位照字母排，兩邊才比得出來有沒有改 */
+async function cloudJson(o){const im=[];walkStr(o,s=>{if(isImg(s)&&!PHASH.has(s))im.push(s)});for(const s of im)await phHash(s);return canonJson(o,s=>isImg(s)?'ph:'+PHASH.get(s):s)}
+const pickSet=s=>{const o={};CLOUD_SET.forEach(k=>o[k]=s[k]);return o},pickPrice=L=>{const o={};L.forEach(p=>o[p.k]=num(p.p));return o};
+function cloudGet(k){const i=k.indexOf(':'),kd=k.slice(0,i),id=k.slice(i+1);if(kd==='settings')return pickSet(DB.settings);if(kd==='prices')return pickPrice(DB.prices);return(DB[kd]||[]).find(x=>x.id===id)}
+function cloudKeys(){const L=[];CLOUD_KINDS.forEach(kd=>DB[kd].forEach(x=>{if(!x.id)x.id=uid();L.push(kd+':'+x.id)}));L.push('settings:main','prices:main');return L}
+const cloudDefaults=k=>k==='settings:main'?canonJson(pickSet(defaults().settings)):k==='prices:main'?canonJson(pickPrice(PRICE_DEF)):null;
+function cloudPut(k,del,js){const i=k.indexOf(':'),kd=k.slice(0,i),id=k.slice(i+1);
+  if(del){if(DB[kd]&&CLOUD_KINDS.includes(kd))DB[kd]=DB[kd].filter(x=>x.id!==id);return}
+  const o=JSON.parse(js);walkStr(o,s=>isPh(s)?PHREV.get(s.slice(3)):undefined);
+  if(kd==='settings'){CLOUD_SET.forEach(f=>{if(o[f]!==undefined)DB.settings[f]=o[f]});return}
+  if(kd==='prices'){DB.prices.forEach(p=>{if(o[p.k]!==undefined)p.p=o[p.k]});return}
+  if(!CLOUD_KINDS.includes(kd))return;
+  /* 網站來的需求單：兩支手機會各自抓一次，用網站單號認出是同一張，只留雲端那張 */
+  if(kd==='reqs'&&o.rid){const dup=DB.reqs.find(x=>x.rid===o.rid&&x.id!==id);if(dup&&!SY.base['reqs:'+dup.id])DB.reqs=DB.reqs.filter(x=>x!==dup)}
+  const at=DB[kd].findIndex(x=>x.id===id);if(at>=0)DB[kd][at]=o;else DB[kd].push(o)}
+async function cloudPost(op,p={}){const ac=new AbortController(),t=setTimeout(()=>ac.abort(),90000);let r;
+  try{r=await fetch(DB.settings.apiUrl.trim(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({action:'cloud',op,ckey:SY.key},p)),signal:ac.signal})}
+  catch(e){const x=new Error(e.name==='AbortError'?'後台太久沒回應，等一下會再試':'沒有網路，連上後會自動補傳');x.net=true;throw x}finally{clearTimeout(t)}
+  let j;try{j=JSON.parse(await r.text())}catch(e){throw new Error('後台回應不正常，請確認後台網址，或稍後再試')}
+  if(!j.ok){if(/請填稱呼和電話/.test(j.error||''))throw new Error('Google 後台還是舊版，請先照教學更新後台程式');const x=new Error(j.error||'同步失敗');x.auth=j.auth===false;throw x}
+  return j}
+function cloudSoon(ms=8000){if(!SY.key)return;cloudBadge();clearTimeout(cloudT);cloudT=setTimeout(()=>cloudSync(),ms)}
+function cloudSync(manual){if(!cloudOn())return Promise.resolve(false);if(cloudRun)return cloudRun;
+  if(sheetOpen()&&!manual){cloudSoon(15000);return Promise.resolve(false)}   /* 正在編輯時先不換資料，避免蓋到手上這張 */
+  clearTimeout(cloudT);cloudRun=(async()=>{cloudBadge('run');try{await cloudRecords();SY.err='';SY.last=Date.now();await sySave();cloudInfo();await cloudPhotos();await sySave();return true}
+    catch(e){SY.err=e.message;await sySave().catch(()=>{});if(manual)toast(e.message);return false}
+    finally{cloudRun=null;cloudPh='';cloudBadge();cloudInfo()}})();return cloudRun}
+async function cloudRecords(){let touched=false;
+  for(let round=0;round<60;round++){
+    const cur={};for(const k of cloudKeys())cur[k]=await cloudJson(cloudGet(k));
+    const gone=Object.keys(SY.base).filter(k=>!(k in cur)&&!SY.conf[k]);
+    /* 一次少掉很多筆，通常是還原舊備份或資料出問題，先問清楚，不直接把雲端刪掉 */
+    if(gone.length>=5&&gone.length>Object.keys(SY.base).length*.3&&!SY.okDel){
+      if(await askC(`這支手機比雲端少了 ${gone.length} 筆資料。按「確定」會連雲端一起刪除；按「取消」會從雲端抓回來。`))SY.okDel=true;
+      else{gone.forEach(k=>delete SY.base[k]);SY.rev=0;await sySave();continue}}
+    const all=[];
+    for(const k in cur){if(SY.conf[k])continue;const b=SY.base[k],h=strHash(cur[k]);if(b&&b.h===h)continue;if(SY.rej[k]&&SY.rej[k].h===h)continue;if(!b&&cur[k]===cloudDefaults(k))continue;all.push({k,base:b?b.r:0,data:cur[k]})}
+    gone.forEach(k=>all.push({k,base:SY.base[k].r,del:true}));
+    const ch=[];let sz=0;for(const c of all){if(ch.length>=200||sz>3e6)break;ch.push(c);sz+=(c.data||'').length}
+    SY.left=all.length;const j=await cloudPost('sync',{since:SY.rev,changes:ch});
+    const sent={};ch.forEach(c=>sent[c.k]=c);
+    (j.applied||[]).forEach(a=>{const c=sent[a.k];if(!c)return;delete SY.rej[a.k];if(c.del)delete SY.base[a.k];else SY.base[a.k]={r:a.rev,h:strHash(c.data)}});
+    (j.rejected||[]).forEach(r=>{SY.rej[r.k]={h:strHash((sent[r.k]||{}).data||''),e:r.error}});
+    const busy=sheetOpen()&&!$('#cloudConf');   /* 傳輸中途打開了編輯畫面：這次先不換資料，下次再抓 */
+    if(!busy){
+      for(const r of j.changes||[]){const o=cloudGet(r.k),js=o?await cloudJson(o):null,b=SY.base[r.k];
+        if(r.del?!o:js===r.data){if(r.del)delete SY.base[r.k];else SY.base[r.k]={r:r.rev,h:strHash(r.data)};delete SY.conf[r.k];continue}
+        const dirty=o?!(b&&b.h===strHash(js))&&!(!b&&js===cloudDefaults(r.k)):!!b;
+        if(dirty){SY.conf[r.k]={rev:r.rev,del:r.del,data:r.data,at:r.at,by:r.by};continue}
+        cloudPut(r.k,r.del,r.data);touched=true;if(r.del)delete SY.base[r.k];else SY.base[r.k]={r:r.rev,h:strHash(r.data)}}
+      (j.conflicts||[]).forEach(r=>{SY.conf[r.k]={rev:r.rev,del:r.del,data:r.data,at:r.at,by:r.by}});
+      SY.rev=j.rev}
+    /* 一定先存資料再存同步紀錄：中途被關掉頂多重抓一次，不會把舊資料當成新修改 */
+    if(!await saveNow(true))throw new Error('手機存檔失敗，先停止同步');await sySave();
+    SY.left=Math.max(0,all.length-ch.length);if(busy||all.length<=ch.length)break;cloudInfo()}
+  delete SY.okDel;
+  if(touched&&!sheetOpen()){if(cur==='quotes'||cur==='care'||cur==='req')go(cur);scheduleCareQuiet()}
+  if(touched){const seen={},dup=DB.quotes.find(q=>q.no&&(seen[q.no]?true:(seen[q.no]=1,false)));if(dup)toast('單號 '+dup.no+' 重複了（手機和電腦各開了一張），請改其中一張')}
+  const n=Object.keys(SY.conf).length;if(n)toast(`有 ${n} 筆手機和電腦都改過，請點右上角 ☁ 選要留哪一份`)}
+function scheduleCareQuiet(){const LN=plug('LocalNotifications');if(!isNative()||!LN||!LN.checkPermissions)return;LN.checkPermissions().then(p=>{if(p.display==='granted')scheduleCare(true)}).catch(()=>{})}
+async function cloudPhotos(){
+  const mine=new Set(),want=new Set();CLOUD_KINDS.forEach(kd=>walkStr(DB[kd],s=>{if(isImg(s))mine.add(s);else if(isPh(s))want.add(s.slice(3))}));
+  const todo=[];for(const s of mine){const h=await phHash(s);if(!SY.up[h])todo.push(h)}
+  for(let i=0;i<todo.length;i+=200){const part=todo.slice(i,i+200),need=new Set((await cloudPost('need',{hs:part})).need);part.forEach(h=>{if(!need.has(h))SY.up[h]=1});
+    let L=[...need];while(L.length){cloudPh=`照片上傳中，還有 ${L.length+Math.max(0,todo.length-i-200)} 張`;cloudInfo();const b=[];let sz=0;while(L.length&&b.length<6&&(sz<3e6||!b.length)){const h=L.shift();b.push({h,data:PHREV.get(h)});sz+=PHREV.get(h).length}
+      const j=await cloudPost('put',{photos:b});j.done.forEach(h=>SY.up[h]=1);await sySave()}}
+  const W=[...want];for(let i=0;i<W.length;i+=6){cloudPh=`照片下載中，還有 ${W.length-i} 張`;cloudInfo();const got=await cloudFetchPh(W.slice(i,i+6));if(Object.keys(got).length){fillPh(DB,got);await saveNow(true)}}}
+async function cloudFetchPh(hs){const out={};const j=await cloudPost('get',{hs});for(const h of Object.keys(j.photos||{})){if(await phHash(j.photos[h])===h){out[h]=j.photos[h];SY.up[h]=1}}return out}
+function fillPh(o,got){CLOUD_KINDS.forEach(kd=>o[kd]&&walkStr(o[kd],s=>isPh(s)?got[s.slice(3)]:undefined))}
+/* 打開單據前，把還沒下載的照片和簽名先抓回來 */
+async function ensurePh(rec){const w=new Set();walkStr(rec,s=>{if(isPh(s))w.add(s.slice(3))});if(!w.size)return true;if(!cloudOn())return false;toast('讀取雲端照片中…');
+  const L=[...w],got={};try{for(let i=0;i<L.length;i+=6)Object.assign(got,await cloudFetchPh(L.slice(i,i+6)))}catch(e){}
+  walkStr(rec,s=>isPh(s)?got[s.slice(3)]:undefined);if(Object.keys(got).length<L.length)toast('有照片還沒從雲端下載，連上網路後會自動補');return true}
+function cloudBadge(st){const b=$('#cloudb');if(!b)return;b.style.display=SY.key?'':'none';const n=Object.keys(SY.conf).length;
+  b.textContent=n?'☁'+n:st==='run'||cloudRun?'☁…':SY.err?'☁!':'☁';b.style.color=n||SY.err?'#ffd43b':'#fff'}
+function cloudText(){if(!SY.key)return'';const t=SY.last?new Date(SY.last).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'還沒同步過';
+  return[cloudRun?'同步中…'+(SY.left?`（還有 ${SY.left} 筆）`:''):SY.err?'⚠️ '+SY.err:'✓ 已同步',cloudPh,'上次成功：'+t,Object.values(SY.rej).length?`有 ${Object.values(SY.rej).length} 筆傳不上去（${Object.values(SY.rej)[0].e}）`:''].filter(Boolean).join('\n')}
+function cloudInfo(){const e=$('#cinfo');if(e)e.textContent=cloudText();const b=$('#cconf');if(b){const n=Object.keys(SY.conf).length;b.style.display=n?'':'none';b.textContent=`有 ${n} 筆要選`}}
+function cloudCard(){return`<div class="card" id="cloudCard"><h2>☁️ 雲端同步（你的 Google 雲端硬碟）</h2>${SY.key?`<div class="muted" id="cinfo" style="white-space:pre-line">${esc(cloudText())}</div>
+  <button class="btn full" id="cconf" style="display:none;background:var(--warn)"></button><div class="btns"><button class="btn grow" id="cgo">立即同步</button><button class="btn r" id="coff">停用</button></div>`:
+  `<div class="muted">開啟後，客戶、單據、收款、報告、需求單（含通話和訊息整理出來的原文）和照片會存到你自己的 Google 雲端硬碟，電腦後台看得到，換手機也抓得回來。沒開就只存在這支手機。</div>
+  <label>配對碼（在電腦後台「設定 → 連接手機」產生）</label><input id="ccode" type="password" autocomplete="off" placeholder="ACSYNC:…"><div class="btns"><button class="btn g" id="cpaste">從剪貼簿貼上</button><button class="btn grow" id="con">開始同步</button></div>`}</div>`}
+function bindCloud(){const redraw=()=>{const c=$('#cloudCard');if(c){c.outerHTML=cloudCard();bindCloud()}};cloudInfo();
+  if($('#cpaste'))$('#cpaste').onclick=async()=>{try{$('#ccode').value=await navigator.clipboard.readText()||''}catch(e){toast('請在框框裡長按 → 貼上')}};
+  if($('#con'))$('#con').onclick=async()=>{const m=$('#ccode').value.match(/ACSYNC:([0-9a-f]{64})(?:\.([A-Za-z0-9_-]+))?/);if(!m)return toast('配對碼不對，請重新複製整段');
+    if(!IDB.db)return toast('這支手機的儲存空間無法使用，不能開同步');
+    if(m[2]){try{let b=m[2].replace(/-/g,'+').replace(/_/g,'/');while(b.length%4)b+='=';const u=atob(b);if(/^https:\/\/script\.google\.com\//.test(u)&&!apiOn())DB.settings.apiUrl=u}catch(e){}}
+    if(!apiOn())return toast('請先在下面「網站聯動」填後台網址');
+    $('#con').disabled=true;SY=Object.assign(syNew(),{key:m[1]});
+    try{await cloudPost('ping',{url:DB.settings.apiUrl.trim()});await saveNow(true);await sySave();redraw();cloudSync(true).then(ok=>{if(ok&&!Object.keys(SY.conf).length)toast('同步完成')})}catch(e){SY=syNew();$('#con').disabled=false;toast(e.message)}cloudBadge()};
+  if($('#cgo'))$('#cgo').onclick=()=>cloudSync(true).then(ok=>{if(ok&&!Object.keys(SY.conf).length)toast('同步完成')});
+  if($('#cconf'))$('#cconf').onclick=openConf;
+  if($('#coff'))$('#coff').onclick=async()=>{if(!await askC('停用這支手機的雲端同步？手機和雲端的資料都會留著。'))return;if(cloudRun)await cloudRun;SY=syNew();await sySave();redraw();cloudBadge()}}
+async function openConf(){const ks=Object.keys(SY.conf);if(!ks.length){closeSheet();cloudSync(true);return}
+  const k=ks[0],c=SY.conf[k],o=cloudGet(k),me=o?JSON.parse(await cloudJson(o)):null,cl=c.del?null:JSON.parse(c.data);
+  openSheet(`<div class="hd" id="cloudConf"><h2>兩邊都改過（還有 ${ks.length} 筆）</h2><button class="btn s g" id="cfx">晚點再選</button></div><div class="card">${confHtml(k,me,cl,'這支手機','雲端'+(c.by?'（'+c.by+'）':''))}</div>
+  <div class="btns"><button class="btn grow" id="cfme">留手機這份</button><button class="btn ok grow" id="cfcl">留雲端這份</button></div>`);
+  $('#cfx').onclick=closeSheet;
+  $('#cfme').onclick=async()=>{if(c.del){if(SY.base[k])SY.base[k].r=c.rev;else SY.base[k]={r:c.rev,h:0};SY.base[k].h=0}else SY.base[k]={r:c.rev,h:strHash(c.data)};delete SY.conf[k];await sySave();openConf()};
+  $('#cfcl').onclick=async()=>{cloudPut(k,c.del,c.data);if(c.del)delete SY.base[k];else SY.base[k]={r:c.rev,h:strHash(c.data)};delete SY.conf[k];await saveNow(true);await sySave();if(cur!=='settings')go(cur);openConf()}}
+
 /* ========== 客戶需求單 ========== */
 const FORM_URL='https://steve19860004.github.io/timeline-macrodroid-guide/acform.html';
 const apiOn=()=>/^(https:\/\/script\.google\.com\/|http:\/\/localhost:\d+\/)/.test((DB.settings.apiUrl||'').trim());
@@ -1501,7 +1651,7 @@ let SYNC_INFO='';
 async function syncRemote(silent){if(!apiOn())return 0;try{const j=await api('list',{since:0});if(!j.ok)throw new Error(j.error);let n=0;
   j.items.forEach(it=>{let q=DB.reqs.find(x=>x.rid===it.id);
     if(q){if(q.rsPending&&it.status==='待報價')q.rstatus=q.rsPending;else{q.rstatus=it.status;delete q.rsPending}if(it.slot)q.slot=Object.assign(q.slot||{},{date:it.slot.date,slot:it.slot.time,fromCustomer:true})}
-    else{n++;const dt=new Date(it.at);DB.reqs.push({id:uid(),rid:it.id,remote:true,got:ymd(dt),o:Object.assign({svc:[],d:{}},it.data),status:'新需求',rstatus:it.status,photos:it.photos||[],slot:it.slot?{date:it.slot.date,slot:it.slot.time,fromCustomer:true}:null})}});
+    else{n++;const dt=new Date(it.at);DB.reqs.push({id:'w'+String(it.id).replace(/[^\w-]/g,''),rid:it.id,remote:true,got:ymd(dt),o:Object.assign({svc:[],d:{}},it.data),status:'新需求',rstatus:it.status,photos:it.photos||[],slot:it.slot?{date:it.slot.date,slot:it.slot.time,fromCustomer:true}:null})}});
   save();SYNC_INFO=`上次同步 ${new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}，網站共 ${j.items.length} 筆`;if(!silent)toast(n?`同步完成：${n} 筆新案子`:'沒有新案子');pushPending();return n}catch(e){SYNC_INFO='同步失敗：'+(e.message==='Failed to fetch'?'連不到後台，請檢查網路或後台網址':e.message);if(!silent)toast(SYNC_INFO);return 0}}
 /* 回覆報價後，把網站後台的狀態改成「已報價」；沒網路或後台還沒更新時先記著，下次同步再補 */
 function markQuoted(q){if(!q||!q.remote||!q.rid||q.rstatus!=='待報價')return;q.rstatus='已報價';q.rsPending='已報價';save();pushPending()}
@@ -1753,9 +1903,18 @@ const _origEdit=editQuote;
 editQuote=function(q,isNew){_origEdit(q,isNew);['qimg','qpdf','qrcpt'].forEach(id=>{const b=document.getElementById(id);if(!b)return;const h=b.onclick;b.onclick=async()=>{b.disabled=true;
   try{const cv=$('#sig');const sigNow=cv?cv.toDataURL('image/png'):'';await preDecode([q.sig,sigNow,...(q.photos||[])]);await h()}finally{b.disabled=false}}})};
 
+/* 從雲端抓回來的單據，照片可能還沒下載：先補齊再打開 */
+const hasPh=o=>{let y=false;walkStr(o,s=>{if(isPh(s))y=true});return y};
+{const eq=editQuote,er=editReport;
+  editQuote=(q,n)=>hasPh(q)?ensurePh(q).then(()=>eq(q,n)):eq(q,n);
+  editReport=(r,n)=>hasPh(r)?ensurePh(r).then(()=>er(r,n)):er(r,n)}
+
 /* Android 返回鍵 */
 if(plug('App'))plug('App').addListener('backButton',()=>{if($('#sheet').classList.contains('open'))closeSheet();else if(cur!=='quotes')go('quotes');else plug('App').exitApp()});
-initStore().then(()=>{go('quotes');pushLineAi();takeVoiceBooks().catch(()=>{});setTimeout(()=>checkOldCal().catch(()=>{}),1500)});
+initStore().then(syLoad).then(()=>{cloudSoon(1500);go('quotes');pushLineAi();takeVoiceBooks().catch(()=>{});setTimeout(()=>checkOldCal().catch(()=>{}),1500)});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)cloudSoon(1000)});
+window.addEventListener('online',()=>cloudSoon(1000));
+setInterval(()=>{if(!document.hidden&&cloudOn()&&!cloudRun)cloudSync()},60000);
 </script>
 </body>
 </html>

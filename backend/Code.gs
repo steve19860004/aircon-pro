@@ -24,6 +24,7 @@ const HEAD = ['id','送出時間','狀態','稱呼','電話','地址','需求','
 function doGet(e) {
   const p = (e && e.parameter) || {};
   try {
+    if (p.page === 'admin') return adminPage_();                      // 電腦後台（Cloud.gs）
     if (p.action === 'slots') return json({ ok: true, slots: freeSlots() });
     if (p.action === 'ping') return json({ ok: true, shop: SHOP_NAME });
     if (!keyOk(p.key)) return json({ ok: false, error: '金鑰不對' });
@@ -37,6 +38,7 @@ function doPost(e) {
   let body = {};
   try { body = JSON.parse(e.postData.contents || '{}'); } catch (err) { return json({ ok: false, error: '資料格式錯誤' }); }
   try {
+    if (body.action === 'cloud') return json(cloudPost_(body));       // 手機雲端同步（Cloud.gs）
     if (body.action === 'book') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(book(body.id, body.date, body.time, body.dur, body.force)); }
     if (body.action === 'status') { if (!keyOk(body.key)) return json({ ok: false, error: '金鑰不對' }); return json(setStatus(body.id, body.status)); }
     return json(submit(body));
