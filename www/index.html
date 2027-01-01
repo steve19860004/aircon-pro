@@ -752,8 +752,9 @@ async function checkOldCal(){const I=inb();if(!INB()||I.calChk)return;const hit=
   if(!hit.length){I.calChk=1;save();return}
   const lost=[];for(const q of hit){const a=new Date(q.cal.replace(' ','T')+':00').getTime();if(isNaN(a))continue;const j=await INB().findEvents({start:a-60e3,end:a+60e3});if(!(j.items||[]).some(e=>e.start===a&&/【/.test(e.title||'')))lost.push(q)}
   I.calChk=1;save();if(!lost.length)return;
+  const multi=cloudOn(); /* 雲端同步：別支手機排的，這支的日曆本來就可能沒有，按取消就什麼都不動 */
   const list=lost.slice(0,8).map(q=>`・${q.cal.slice(5)} ${q.o.name||'客戶'}`).join('\n');
-  if(!await askC(`這 ${lost.length} 筆顯示「已排」，但手機日曆裡找不到：\n${list}${lost.length>8?'\n…':''}\n\n要現在補進日曆嗎？（按取消會放回「待處理」）`)){lost.forEach(q=>{q.cal='';q.calNote='日曆裡沒有這筆，請確認後再排'});save();if(cur==='req')vReq();return}
+  if(!await askC(`這 ${lost.length} 筆顯示「已排」，但手機日曆裡找不到：\n${list}${lost.length>8?'\n…':''}\n\n要現在補進這支手機的日曆嗎？${multi?'\n（如果是別支手機排的，請按取消，資料不會動）':'（按取消會放回「待處理」）'}`)){if(multi)return;lost.forEach(q=>{q.cal='';q.calNote='日曆裡沒有這筆，請確認後再排'});save();if(cur==='req')vReq();return}
   let n=0;for(const q of lost){const[d,t]=q.cal.split(' ');try{const r=await calInsert(calEvent(q,d,t,jobHours(q,d,t,analyze(q.o))),false,q);if(r.ok){n++;continue}q.calNote='撞期：'+(r.conflict||[]).map(x=>x.title).join('、')}catch(e){q.calNote='排程失敗：'+e.message}q.cal=''}
   save();if(cur==='req')vReq();toast(`補進日曆 ${n} 筆${n<lost.length?`，${lost.length-n} 筆放回待處理`:''}`)}
 const phoneCal=()=>isNative()&&!!INB();
