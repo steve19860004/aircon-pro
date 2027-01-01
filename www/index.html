@@ -701,7 +701,7 @@ function dailyDue(){const s=DB.settings,I=inb();if(s.inboxRecNow)return aiLeft()
 let SCANNING=false;
 async function scanInbox(manual){if(SCANNING||!INB())return;SCANNING=true;const got=[];const errs=[];
   try{try{await scanSms(got);inb().smsErr=''}catch(e){inb().smsErr=e.message;errs.push('簡訊：'+e.message)}
-    try{await scanLine(got)}catch(e){errs.push('LINE：'+e.message)}
+    try{await scanLine(got);inb().lineErr=''}catch(e){inb().lineErr=e.message;errs.push('LINE：'+e.message)}
     const I=inb();let recErr='';
     try{await scanRecs()}catch(e){recErr=e.message;errs.push('錄音：'+e.message)}
     if(dailyDue()&&I.recs.some(r=>r.st==='new')){try{got.push(...await processRecsBatch());I.lastBatch=ymd()}catch(e){recErr=e.message;errs.push('錄音：'+e.message)}}
@@ -722,10 +722,10 @@ function recStatusHtml(){const s=DB.settings,I=inb();if(!recFolders().length)ret
   return h}
 function inboxHtml(){if(!INB())return'';const s=DB.settings,I=inb();
   const on=[s.inboxSms&&'簡訊',s.inboxLine&&'LINE',recFolders().length&&'通話錄音'].filter(Boolean);
-  const bad=!!(s.inboxSms&&I.smsErr)||!!(recFolders().length&&(I.recErr||!(s.geminiKey||'').trim()));
+  const bad=!!(s.inboxSms&&I.smsErr)||!!(s.inboxLine&&I.lineErr)||!!(recFolders().length&&(I.recErr||!(s.geminiKey||'').trim()));
   return`<details class="card" data-k="st" ${bad?'data-force="1"':''}><summary><b>${bad?'⚠️ 收件有問題，點開看':'📥 收件狀況'}</b> <span class="muted">${on.length?'正在看：'+on.join('、'):'還沒打開'}</span></summary>
    <div class="muted" style="margin-top:6px">${on.length?'打開這頁會自動檢查，抓到時間就'+(s.autoCal?'直接排進日曆':'等你按排程')+'。':'到 ⚙︎ 設定打開「自動收件匣」，選要看簡訊、LINE、通話錄音哪些。'}</div>
-   ${smsStatusHtml()}${recStatusHtml()}</details>`}
+   ${smsStatusHtml()}${s.inboxLine&&I.lineErr?`<div style="color:#c0392b">⚠️ LINE 訊息沒收進來：${esc(I.lineErr)}</div>`:''}${recStatusHtml()}</details>`}
 /* 還沒整理的錄音：同一支電話收成一列 */
 function recsHtml(){if(!INB())return'';const s=DB.settings,recs=inb().recs.filter(r=>r.st==='new'||r.st==='busy').slice().sort((a,b)=>b.when-a.when);if(!recs.length)return'';
   const g=new Map();recs.forEach(r=>{const k=r.phone||r.who||r.name;if(!g.has(k))g.set(k,[]);g.get(k).push(r)});
@@ -747,6 +747,15 @@ function bindInbox(){if(!INB())return;$('#ibscan').onclick=()=>scanInbox(true);
   if(Date.now()-(bindInbox._t||0)>30000){bindInbox._t=Date.now();scanInbox(false)}}
 
 /* ========== 日曆寫入：網站來的預約走網站後台，其他都直接寫手機上的 Google 日曆 ========== */
+/* 舊版（v1.9.35 以前）有些手機顯示「已排」但沒真的寫進日曆：核對一次以後的行程，漏掉的問師傅要不要補 */
+async function checkOldCal(){const I=inb();if(!INB()||I.calChk)return;const hit=DB.reqs.filter(q=>!q.remote&&q.cal&&!/^voice:/.test(q.sid||'')&&q.cal.slice(0,10)>=ymd());
+  if(!hit.length){I.calChk=1;save();return}
+  const lost=[];for(const q of hit){const a=new Date(q.cal.replace(' ','T')+':00').getTime();if(isNaN(a))continue;const j=await INB().findEvents({start:a-60e3,end:a+60e3});if(!(j.items||[]).some(e=>e.start===a&&/【/.test(e.title||'')))lost.push(q)}
+  I.calChk=1;save();if(!lost.length)return;
+  const list=lost.slice(0,8).map(q=>`・${q.cal.slice(5)} ${q.o.name||'客戶'}`).join('\n');
+  if(!await askC(`這 ${lost.length} 筆顯示「已排」，但手機日曆裡找不到：\n${list}${lost.length>8?'\n…':''}\n\n要現在補進日曆嗎？（按取消會放回「待處理」）`)){lost.forEach(q=>{q.cal='';q.calNote='日曆裡沒有這筆，請確認後再排'});save();if(cur==='req')vReq();return}
+  let n=0;for(const q of lost){const[d,t]=q.cal.split(' ');try{const r=await calInsert(calEvent(q,d,t,jobHours(q,d,t,analyze(q.o))),false,q);if(r.ok){n++;continue}q.calNote='撞期：'+(r.conflict||[]).map(x=>x.title).join('、')}catch(e){q.calNote='排程失敗：'+e.message}q.cal=''}
+  save();if(cur==='req')vReq();toast(`補進日曆 ${n} 筆${n<lost.length?`，${lost.length-n} 筆放回待處理`:''}`)}
 const phoneCal=()=>isNative()&&!!INB();
 const calReady=()=>phoneCal();
 /* 選要寫入的日曆：存的日曆 ID 如果已經不在手機上（例如重裝後從備份還原），就重新挑 */
@@ -1901,7 +1910,7 @@ const hasPh=o=>{let y=false;walkStr(o,s=>{if(isPh(s))y=true});return y};
 
 /* Android 返回鍵 */
 if(plug('App'))plug('App').addListener('backButton',()=>{if($('#sheet').classList.contains('open'))closeSheet();else if(cur!=='quotes')go('quotes');else plug('App').exitApp()});
-initStore().then(syLoad).then(()=>{cloudSoon(1500);go('quotes');pushLineAi();takeVoiceBooks().catch(()=>{})});
+initStore().then(syLoad).then(()=>{cloudSoon(1500);go('quotes');pushLineAi();takeVoiceBooks().catch(()=>{});setTimeout(()=>checkOldCal().catch(()=>{}),1500)});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)cloudSoon(1000)});
 window.addEventListener('online',()=>cloudSoon(1000));
 setInterval(()=>{if(!document.hidden&&cloudOn()&&!cloudRun)cloudSync()},60000);
