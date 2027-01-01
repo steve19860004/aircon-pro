@@ -46,6 +46,21 @@ import java.io.InputStream;
 )
 public class InboxPlugin extends Plugin {
 
+    /** 網頁傳來的數字。Capacitor 的 getLong 只認得很大的數字，像日曆編號 3 這種小數字會被當成沒填，所以自己讀。 */
+    private static long num(PluginCall call, String key) {
+        Object v = call.getData().opt(key);
+        if (v instanceof Number) return ((Number) v).longValue();
+        try { return v == null ? 0L : Long.parseLong(v.toString().trim()); } catch (NumberFormatException e) { return 0L; }
+    }
+
+    /** 寫完再讀一次，確定行程真的在那本日曆裡 */
+    private static boolean saved(ContentResolver cr, long id, long cal) {
+        try (Cursor c = cr.query(android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
+                new String[]{ CalendarContract.Events.CALENDAR_ID }, null, null, null)) {
+            return c != null && c.moveToFirst() && c.getLong(0) == cal;
+        } catch (Exception e) { return false; }
+    }
+
     // ---------- 簡訊 ----------
     @PluginMethod
     public void readSms(PluginCall call) {
@@ -70,7 +85,7 @@ public class InboxPlugin extends Plugin {
     }
 
     private void doReadSms(PluginCall call) {
-        final long since = call.getLong("since", 0L);
+        final long since = num(call, "since");
         final int limit = call.getInt("limit", 200);
         new Thread(() -> {
             JSArray arr = new JSArray();
@@ -124,7 +139,7 @@ public class InboxPlugin extends Plugin {
     @PluginMethod
     public void listFolder(PluginCall call) {
         final String uri = call.getString("uri");
-        final long since = call.getLong("since", 0L);
+        final long since = num(call, "since");
         if (uri == null) { call.reject("缺少資料夾"); return; }
         new Thread(() -> {
             try {
@@ -264,7 +279,7 @@ public class InboxPlugin extends Plugin {
     @PluginMethod
     public void findEvents(PluginCall call) {
         if (!calOk(call, "calPermCb")) return;
-        long a = call.getLong("start", 0L), z = call.getLong("end", 0L);
+        long a = num(call, "start"), z = num(call, "end");
         Uri.Builder b = CalendarContract.Instances.CONTENT_URI.buildUpon();
         android.content.ContentUris.appendId(b, a);
         android.content.ContentUris.appendId(b, z);
@@ -292,8 +307,9 @@ public class InboxPlugin extends Plugin {
     public void insertEvent(PluginCall call) {
         if (!calOk(call, "calPermCb")) return;
         ContentResolver cr = getContext().getContentResolver();
-        long cal = call.getLong("calendarId", 0L), a = call.getLong("start", 0L), z = call.getLong("end", 0L);
+        long cal = num(call, "calendarId"), a = num(call, "start"), z = num(call, "end");
         String title = call.getString("title", ""), desc = call.getString("desc", ""), loc = call.getString("loc", "");
+        if (cal <= 0 || a <= 0 || z <= a) { call.reject("寫入日曆失敗：日曆或時間不正確", "CALFAIL"); return; }
         Uri u = null;
         Exception first = null;
         // 先用完整欄位寫；有些手機的日曆資料庫會拒絕（SQLiteException），再用最少欄位重試一次
@@ -318,6 +334,7 @@ public class InboxPlugin extends Plugin {
             return;
         }
         long id = Long.parseLong(u.getLastPathSegment());
+        if (!saved(cr, id, cal)) { call.reject("寫入日曆失敗：寫完找不到這筆行程", "CALFAIL"); return; }
         try { // 提醒寫不進去不影響行程本身
             ContentValues rv = new ContentValues();
             rv.put(CalendarContract.Reminders.EVENT_ID, id);
@@ -335,8 +352,8 @@ public class InboxPlugin extends Plugin {
     public void openInsert(PluginCall call) {
         try {
             Intent i = new Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
-                .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, call.getLong("start", 0L))
-                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, call.getLong("end", 0L))
+                .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, num(call, "start"))
+                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, num(call, "end"))
                 .putExtra(CalendarContract.Events.TITLE, call.getString("title", ""))
                 .putExtra(CalendarContract.Events.DESCRIPTION, call.getString("desc", ""))
                 .putExtra(CalendarContract.Events.EVENT_LOCATION, call.getString("loc", ""))
@@ -352,7 +369,7 @@ public class InboxPlugin extends Plugin {
     /** 讀「LINE AI 回覆」訊息備份裡的報修訊息（要在 LINE AI 回覆 ⑦ 打開開關）。 */
     @PluginMethod
     public void lineMessages(PluginCall call) {
-        final long since = call.getLong("since", 0L);
+        final long since = num(call, "since");
         new Thread(() -> {
             JSObject r = new JSObject();
             JSArray arr = new JSArray();
