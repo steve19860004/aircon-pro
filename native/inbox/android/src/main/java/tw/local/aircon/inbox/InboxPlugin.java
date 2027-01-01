@@ -383,6 +383,14 @@ public class InboxPlugin extends Plugin {
     @PluginMethod
     public void saveVoiceIndex(PluginCall call) { saveFile(call, VoiceAssistantProvider.FILE, "{}"); }
 
+    /** 用語音操控助手排的行程（日曆已經寫好），讓 App 做成需求單 */
+    @PluginMethod
+    public void voiceBooks(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("items", VoiceAssistantProvider.books(getContext()));
+        call.resolve(r);
+    }
+
     private void saveFile(PluginCall call, String name, String empty) {
         final String json = call.getString("json", empty);
         new Thread(() -> {
